@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset UCHAT_PORT
 
 HOST="${1:-127.0.0.1}"
 PORT="${2:-5000}"

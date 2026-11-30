@@ -27,7 +27,7 @@ public class TestAppBuilder
 public class AppLaunchTests
 {
     [Fact]
-    public void App_And_MainWindow_Initialize_Succesfully()
+    public void App_And_MainWindow_Initialize_Successfully()
     {
         TestAppBuilder.EnsureInitialized();
 

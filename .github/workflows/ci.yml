@@ -11,25 +11,20 @@ permissions:
 
 jobs:
   build-and-test:
-    stratefy:
-      fail-fast: false
-      matrix:
-        os: [ ubuntu-latest ]
-      
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
-      
+
       - name: Restore dependencies
         run: dotnet restore uchat.slnx
-      
+
       - name: Check formatting
         run: dotnet format uchat.slnx --verify-no-changes --no-restore
 

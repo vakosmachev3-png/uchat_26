@@ -8,10 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="9.0.0" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\UChat.Protocol\UChat.Protocol.csproj" />
     <ProjectReference Include="..\UChat.Security\UChat.Security.csproj" />
     <ProjectReference Include="..\UChat.Data\UChat.Data.csproj" />
