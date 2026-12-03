@@ -1,3 +1,6 @@
+using UChat.Server.Extensions;
+using UChat.Server.Routing;
+
 var portArg = Environment.GetEnvironmentVariable("UCHAT_PORT")
     ?? (args is [var arg] ? arg : null);
 
@@ -9,7 +12,7 @@ if (!int.TryParse(portArg, out int port) || port is < 1 or > 65535)
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+builder.Services.AddUChatServer();
 
 var app = builder.Build();
 
@@ -18,7 +21,9 @@ app.Urls.Add($"http://0.0.0.0:{port}");
 
 Console.WriteLine($"uchat_server started (PID: {Environment.ProcessId}) on port {port}");
 
+app.MapHealthChecks(Endpoints.Health);
 app.MapControllers();
+
 app.Run();
 
 return 0;
