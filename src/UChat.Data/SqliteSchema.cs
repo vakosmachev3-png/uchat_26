@@ -1,0 +1,140 @@
+﻿using System.ComponentModel.DataAnnotations;
+using System.Data.Common;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace UChat.Data;
+
+internal class AppDbContext : DbContext
+{
+    private const string DefaultDatabasePath = "data/uchat.db";
+    private const string DatabasePathVariable = "UCHAT_DATA";
+
+    public virtual DbSet<UserData> Users { get; set; }
+    public virtual DbSet<MessageData> Messages { get; set; }
+
+    public static string DatabasePath
+    {
+        get
+        {
+            string? fromEnv = Environment.GetEnvironmentVariable(DatabasePathVariable);
+            return string.IsNullOrWhiteSpace(fromEnv) ? DefaultDatabasePath : fromEnv;
+        }
+    }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        string path = DatabasePath;
+
+        string? folder = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(folder))
+        {
+            Directory.CreateDirectory(folder);
+        }
+
+        string connectionString = new SqliteConnectionStringBuilder { DataSource = path }.ToString();
+
+        optionsBuilder
+            .UseSqlite(connectionString)
+            .AddInterceptors(SqlitePragmaInterceptor.Instance);
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Properties<DateTimeOffset>()
+            .HaveConversion<DateTimeOffsetToUtcTicksConverter>();
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<UserData>(e =>
+        {
+            e.HasKey(u => u.Id);
+            e.HasIndex(u => u.Username).IsUnique();
+            e.Property(u => u.Username).IsRequired();
+            e.Property(u => u.PasswordHash).IsRequired();
+            e.Property(u => u.PasswordSalt).IsRequired();
+            e.Property(u => u.PhoneNumber).IsRequired();
+            e.Property(u => u.CreatedAt).IsRequired();
+        });
+
+        modelBuilder.Entity<MessageData>(e =>
+        {
+            e.HasKey(m => m.Id);
+            e.Property(m => m.Content).IsRequired();
+            e.Property(m => m.SentAt).IsRequired();
+
+            e.HasOne(m => m.Sender)
+                .WithMany()
+                .HasForeignKey(m => m.SenderId)
+                .IsRequired()
+                .OnDelete(DeleteBehavior.Restrict);
+
+            e.HasOne(m => m.Recipient)
+                .WithMany()
+                .HasForeignKey(m => m.RecipientId)
+                .IsRequired()
+                .OnDelete(DeleteBehavior.Restrict);
+
+            e.HasIndex(m => m.SenderId);
+            e.HasIndex(m => m.RecipientId);
+            e.HasIndex(m => m.SentAt);
+        });
+    }
+}
+
+internal class UserData
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Username { get; set; } = string.Empty;
+    public string PasswordHash { get; set; } = string.Empty;
+    public string PasswordSalt { get; set; } = string.Empty;
+    [Phone]
+    public string PhoneNumber { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public UserData() { }
+}
+
+internal class MessageData
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid SenderId { get; set; }
+    public UserData? Sender { get; set; }
+    public Guid RecipientId { get; set; }
+    public UserData? Recipient { get; set; }
+    public string Content { get; set; } = string.Empty;
+    public DateTimeOffset SentAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public MessageData() { }
+}
+
+internal sealed class DateTimeOffsetToUtcTicksConverter : ValueConverter<DateTimeOffset, long>
+{
+    public DateTimeOffsetToUtcTicksConverter() // for the OrderBy
+        : base(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero)) { }
+}
+
+internal sealed class SqlitePragmaInterceptor : DbConnectionInterceptor
+{
+    public static readonly SqlitePragmaInterceptor Instance = new();
+
+    private const string Pragmas = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;";
+
+    public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = Pragmas;
+        command.ExecuteNonQuery();
+    }
+
+    public override async Task ConnectionOpenedAsync(
+        DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = Pragmas;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
