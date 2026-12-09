@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, development ]
+  pull_request:
+    branches: [ main, development ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore uchat.slnx
+
+      - name: Check formatting
+        run: dotnet format uchat.slnx --verify-no-changes --no-restore
+
+      - name: Build solution
+        run: dotnet build uchat.slnx --no-restore --configuration Release
+
+      - name: Run tests
+        run: dotnet test uchat.slnx --no-build --configuration Release --verbosity normal
