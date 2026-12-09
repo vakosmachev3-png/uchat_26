@@ -9,15 +9,56 @@ namespace UChat.Data;
 
 internal class AppDbContext : DbContext
 {
+
     public virtual DbSet<UserData> Users { get; set; }
     public virtual DbSet<MessageData> Messages { get; set; }
 
+    private const string DatabasePathVariable = "UCHAT_DATA";
+    private const string SolutionMarker = "uchat.slnx";
+    private static readonly string? RepositoryRoot = FindRepositoryRoot();
+
+    public static string DatabasePath
+    {
+        get
+        {
+            string? fromEnv = Environment.GetEnvironmentVariable(DatabasePathVariable);
+            if (!string.IsNullOrWhiteSpace(fromEnv))
+                return fromEnv;
+
+            // No solution file found (e.g. a published build): use ./data next to the working directory.
+            string baseDir = RepositoryRoot ?? Directory.GetCurrentDirectory();
+            return Path.Combine(baseDir, "data", "uchat.db");
+        }
+    }
+
+    private static string? FindRepositoryRoot()
+    {
+        foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            for (var dir = new DirectoryInfo(start); dir != null; dir = dir.Parent)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, SolutionMarker)))
+                    return dir.FullName;
+            }
+        }
+        return null;
+    }
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        string connectionString = new SqliteConnectionStringBuilder { DataSource = "data/uchat.db" }.ToString();
+        string path = DatabasePath;
+
+        // Create the target directory if it is missing.
+        string? folder = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(folder))
+        {
+            Directory.CreateDirectory(folder);
+        }
+
+        string connectionString = new SqliteConnectionStringBuilder { DataSource = path }.ToString();
 
         optionsBuilder
-            .UseSqlite(connectionString);
+            .UseSqlite(connectionString)
+            .AddInterceptors(SqlitePragmaInterceptor.Instance);
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -94,4 +135,26 @@ internal sealed class DateTimeOffsetToUtcTicksConverter : ValueConverter<DateTim
 {
     public DateTimeOffsetToUtcTicksConverter()
         : base(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero)) { }
+}
+
+internal sealed class SqlitePragmaInterceptor : DbConnectionInterceptor
+{
+    public static readonly SqlitePragmaInterceptor Instance = new();
+
+    private const string Pragmas = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;";
+
+    public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = Pragmas;
+        command.ExecuteNonQuery();
+    }
+
+    public override async Task ConnectionOpenedAsync(
+        DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = Pragmas;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 }
