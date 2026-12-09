@@ -11,7 +11,7 @@ using UChat.Data;
 namespace UChat.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261206154349_InitialCreate")]
+    [Migration("20261209143153_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />

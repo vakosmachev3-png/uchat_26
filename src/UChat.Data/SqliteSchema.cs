@@ -9,36 +9,15 @@ namespace UChat.Data;
 
 internal class AppDbContext : DbContext
 {
-    private const string DefaultDatabasePath = "data/uchat.db";
-    private const string DatabasePathVariable = "UCHAT_DATA";
-
     public virtual DbSet<UserData> Users { get; set; }
     public virtual DbSet<MessageData> Messages { get; set; }
 
-    public static string DatabasePath
-    {
-        get
-        {
-            string? fromEnv = Environment.GetEnvironmentVariable(DatabasePathVariable);
-            return string.IsNullOrWhiteSpace(fromEnv) ? DefaultDatabasePath : fromEnv;
-        }
-    }
-
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        string path = DatabasePath;
-
-        string? folder = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(folder))
-        {
-            Directory.CreateDirectory(folder);
-        }
-
-        string connectionString = new SqliteConnectionStringBuilder { DataSource = path }.ToString();
+        string connectionString = new SqliteConnectionStringBuilder { DataSource = "data/uchat.db" }.ToString();
 
         optionsBuilder
-            .UseSqlite(connectionString)
-            .AddInterceptors(SqlitePragmaInterceptor.Instance);
+            .UseSqlite(connectionString);
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -113,28 +92,6 @@ internal class MessageData
 
 internal sealed class DateTimeOffsetToUtcTicksConverter : ValueConverter<DateTimeOffset, long>
 {
-    public DateTimeOffsetToUtcTicksConverter() // for the OrderBy
+    public DateTimeOffsetToUtcTicksConverter()
         : base(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero)) { }
-}
-
-internal sealed class SqlitePragmaInterceptor : DbConnectionInterceptor
-{
-    public static readonly SqlitePragmaInterceptor Instance = new();
-
-    private const string Pragmas = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;";
-
-    public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = Pragmas;
-        command.ExecuteNonQuery();
-    }
-
-    public override async Task ConnectionOpenedAsync(
-        DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = Pragmas;
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
 }
