@@ -19,10 +19,11 @@ This living specification defines the EF Core SQLite storage configuration, sche
 ## 2. Schema Overview (v1.0 MVP)
 
 ### `Users`
-* `Id` (`Guid` / `int`, Primary Key)
+* `Id` (`Guid`, Primary Key)
 * `Username` (`string`, Unique Index, Not Null)
 * `PasswordHash` (`string`, Not Null — PBKDF2-SHA256 derived key)
 * `PasswordSalt` (`string`, Not Null — per-user random salt)
+* `PhoneNumber` (`string`, Unique, Not Null)
 * `CreatedAt` (`DateTimeOffset`, Not Null)
 
 ### `Messages`
@@ -33,3 +34,54 @@ This living specification defines the EF Core SQLite storage configuration, sche
 * `SentAt` (`DateTimeOffset`, Indexed, Not Null)
 
 *(Future schema additions—such as `Rooms`, `RoomMembers`, `EditedAt`, or `DeletedAt`—must be added via new versioned EF Core migrations without modifying historical migrations.)*
+
+## 3. Records Overview (v1.0 MVP)
+
+### `ChatMessage`
+* `Id` (`Guid`)
+* `From` (`string`) *(might have to be changed to `Guid`, stays `string` for the MVP)*
+* `To` (`string`) *(might have to be changed to `Guid`, stays `string` for the MVP)*
+* `Content` (`string`)
+* `SentAt` (`DateTimeOffset`)
+
+### `Users`
+* `Id` (`Guid`)
+* `Username` (`string`)
+* `Password` (`PasswordDigest`)
+* `PhoneNumber` (`string`)
+* `CreatedAt` (`DateTimeOffset`)
+
+### `PasswordDigest`
+* `PasswordSalt` (`string`)
+* `PasswordHash` (`string`)
+
+*(These records might be moved to other directories if needed)*
+
+## 4. Interface Overview (v1.0 MVP)
+
+This part demonstrates iterfaces and their methods. All of the methods shown here are `Task`s and should be called via `await`. Besides, every task should be sent with a `CancellationToken` - a proper example can be found in the testing folder.
+
+### `IUserRepository`
+* `FindAccountByIdAsync`
+  - parameters: `Guid`, `CancellationToken`
+  - returns: `StoredAccount`
+* `FindAccountByNameAsync`
+  - parameters: `string`, `CancellationToken`
+  - returns: `StoredAccount`
+* `FindAccountByPhoneAsync`
+  - parameters: `string`, `CancellationToken`
+  - returns: `StoredAccount`
+* `TryCreateAccountAsync`
+  - parameters: `StoredAccount`, `CancellationToken`
+  - returns: `bool`
+* `ListUsernamesAsync`
+  - parameters: `Guid`, `CancellationToken`
+  - returns: `IReadOnlyList<string>` *(once again, might have to be exchanged for listing ids after the MVP)*
+
+### `IMessageRepository`
+* `GetConversationAsync`
+  - parameters: `Guid` - `firstUser`, `Guid` - `secondUser`, `CancellationToken`
+  - returns: `IReadOnlyList<ChatMessage>`
+* `GetConversationAsync`
+  - parameters: `Guid` - `sender`, `Guid` - `recipient`, `CancellationToken`
+  - returns: `ChatMessage`
