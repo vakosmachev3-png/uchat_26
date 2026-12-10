@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace UChat.Data
 {
-    public class SqliteChatRepository : IUserRepository
+    public class SqliteChatRepository : IUserRepository, IMessageRepository
     {
         private const int SqliteConstraintError = 19; // SQLITE_CONSTRAINT
 
@@ -108,6 +108,59 @@ namespace UChat.Data
                 .OrderBy(u => u.Username)
                 .Select(u => u.Username)
                 .ToListAsync(cancellationToken);
+        }
+        public async Task<IReadOnlyList<ChatMessage>> GetConversationAsync(Guid firstUser, Guid secondUser, CancellationToken cancellationToken = default)
+        {
+            await using var db = new AppDbContext();
+
+            // One query: joins Messages to Users twice (sender/recipient), filtered and sorted in SQL.
+            var rows = await db.Messages
+                .AsNoTracking()
+                .Where(m => (m.Sender!.Id == firstUser && m.Recipient!.Id == secondUser)
+                         || (m.Sender!.Id == secondUser && m.Recipient!.Id == firstUser))
+                .OrderBy(m => m.SentAt)
+                .Select(m => new
+                {
+                    m.Id,
+                    From = m.Sender!.Username,
+                    To = m.Recipient!.Username,
+                    m.Content,
+                    m.SentAt
+                })
+                .ToListAsync(cancellationToken);
+
+            return rows
+                .Select(r => new ChatMessage(r.Id, r.From, r.To, r.Content, r.SentAt))
+                .ToList();
+        }
+
+        public async Task<ChatMessage> AddMessageAsync(Guid senderId, Guid recipientId, string text, CancellationToken cancellationToken = default)
+        {
+            await using var db = new AppDbContext();
+
+            var users = await db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == senderId || u.Id == recipientId)
+                .Select(u => new { u.Id, u.Username })
+                .ToListAsync(cancellationToken);
+
+            var sender = users.FirstOrDefault(u => u.Id == senderId);
+            var recipient = users.FirstOrDefault(u => u.Id == recipientId);
+            if (sender == null || recipient == null)
+                return null!;
+
+            var message = new MessageData
+            {
+                SenderId = senderId,
+                RecipientId = recipientId,
+                Content = text,
+                SentAt = DateTimeOffset.UtcNow
+            };
+
+            db.Messages.Add(message);
+            await db.SaveChangesAsync(cancellationToken);
+
+            return new ChatMessage(message.Id, sender.Username, recipient.Username, text, message.SentAt);
         }
 
         // Unspecified DateTime values are treated as UTC.

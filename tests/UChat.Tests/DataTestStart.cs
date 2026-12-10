@@ -12,6 +12,7 @@ public class Program
         await repo.InitializeAsync(); // creates the directory + applies migrations
 
         await AccountChecks.RunAsync(repo);
+        await MessageChecks.RunAsync(repo, repo);
 
         return TestKit.Summary();
     }
