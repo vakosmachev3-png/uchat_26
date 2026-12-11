@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace UChat.Data
 {
-    public interface IAccountRepository
+    public interface IUserRepository
     {
         Task<StoredAccount?> FindAccountByIdAsync(Guid id, CancellationToken cancellationToken = default);
         Task<StoredAccount?> FindAccountByNameAsync(string Username, CancellationToken cancellationToken = default);

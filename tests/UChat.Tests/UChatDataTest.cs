@@ -8,7 +8,7 @@ public class UchatDataTest
     private static int _failed;
 
     // Only the interfaces are used from here on; the concrete class is created once.
-    private static IAccountRepository _accounts = null!;
+    private static IUserRepository _accounts = null!;
     private static IMessageRepository _messages = null!;
 
     static async Task<int> Main()
@@ -167,7 +167,7 @@ public class UchatDataTest
 
         await Run("Data survives a new repository instance", async () =>
         {
-            IAccountRepository fresh1 = new SqliteChatRepository();
+            IUserRepository fresh1 = new SqliteChatRepository();
             IMessageRepository fresh2 = new SqliteChatRepository();
             var acc = await fresh1.FindAccountAsync(alice.Id);
             Check(acc != null && acc.Id == alice.Id);
