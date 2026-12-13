@@ -1,0 +1,111 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="UChat.Desktop.Views.MessengerView">
+  <Grid ColumnDefinitions="300,*"
+        RowDefinitions="*,34">
+    <Grid Grid.Row="0"
+          Grid.Column="0"
+          RowDefinitions="Auto,Auto,*,Auto"
+          Background="#121821">
+      <StackPanel Grid.Row="0"
+                  Orientation="Horizontal"
+                  Spacing="10"
+                  Margin="20,18,20,16">
+        <Border Width="34"
+                Height="34"
+                CornerRadius="11"
+                Background="#6C62F5">
+          <TextBlock Text="u"
+                     FontSize="22"
+                     FontWeight="Bold"
+                     Foreground="#FFFFFF"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center" />
+        </Border>
+        <TextBlock Text="uchat"
+                   FontSize="21"
+                   FontWeight="Bold"
+                   Foreground="#F3F5F8"
+                   VerticalAlignment="Center" />
+      </StackPanel>
+
+      <TextBlock Grid.Row="1"
+                 Text="КОРИСТУВАЧІ"
+                 FontSize="10"
+                 FontWeight="Bold"
+                 Foreground="#768294"
+                 Margin="20,8,0,10" />
+
+      <ScrollViewer Grid.Row="2"
+                    VerticalScrollBarVisibility="Auto"
+                    Margin="10,0">
+        <StackPanel x:Name="UsersPanel"
+                    Spacing="5" />
+      </ScrollViewer>
+
+      <Button x:Name="LogoutButton"
+              Grid.Row="3"
+              Content="Вийти"
+              Classes="logout-btn" />
+    </Grid>
+
+    <Grid Grid.Row="0"
+          Grid.Column="1"
+          RowDefinitions="72,*,Auto"
+          Background="#0D1118">
+      <Border Grid.Row="0"
+              BorderBrush="#202936"
+              BorderThickness="0,0,0,1"
+              Padding="24,14">
+        <StackPanel>
+          <TextBlock x:Name="TitleText"
+                     FontSize="20"
+                     FontWeight="SemiBold"
+                     Foreground="#F3F5F8" />
+          <TextBlock x:Name="StatusText"
+                     Text="Підключення до сервера…"
+                     FontSize="11" />
+        </StackPanel>
+      </Border>
+
+      <ScrollViewer Grid.Row="1"
+                    VerticalScrollBarVisibility="Auto"
+                    Margin="26,20">
+        <StackPanel x:Name="MessagesPanel"
+                    Spacing="12" />
+      </ScrollViewer>
+
+      <Border Grid.Row="2"
+              BorderBrush="#202936"
+              BorderThickness="0,1,0,0"
+              Padding="20,13">
+        <Grid ColumnDefinitions="*,Auto"
+              ColumnSpacing="10">
+          <TextBox x:Name="ComposerBox"
+                   Grid.Column="0"
+                   Classes="msg-box"
+                   Watermark="Написати повідомлення…"
+                   IsEnabled="False" />
+          <Button x:Name="SendButton"
+                  Grid.Column="1"
+                  Classes="primary-btn"
+                  Content="Надіслати  ↗"
+                  Padding="17,0"
+                  Height="46"
+                  CornerRadius="10"
+                  IsEnabled="False" />
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="1"
+            Grid.Column="0"
+            Grid.ColumnSpan="2"
+            Background="#090D13"
+            Padding="14,7">
+      <TextBlock x:Name="FooterText"
+                 FontSize="11"
+                 Foreground="#8190A2" />
+    </Border>
+  </Grid>
+</UserControl>
