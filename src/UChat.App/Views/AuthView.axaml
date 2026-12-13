@@ -1,0 +1,65 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="UChat.Desktop.Views.AuthView">
+  <Grid HorizontalAlignment="Center"
+        VerticalAlignment="Center"
+        RowDefinitions="Auto,Auto,Auto,Auto"
+        RowSpacing="16">
+    <StackPanel Grid.Row="0"
+                HorizontalAlignment="Center"
+                Spacing="10">
+      <Border Width="52"
+              Height="52"
+              CornerRadius="15"
+              Background="#6C62F5"
+              HorizontalAlignment="Center">
+        <TextBlock Text="u"
+                   FontSize="28"
+                   FontWeight="Bold"
+                   Foreground="#FFFFFF"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center" />
+      </Border>
+      <TextBlock Text="Твій простір для розмов"
+                 FontSize="24"
+                 FontWeight="Bold"
+                 Foreground="#F3F5F8"
+                 HorizontalAlignment="Center" />
+      <TextBlock Text="Вхід або реєстрація на uchat"
+                 FontSize="13"
+                 Foreground="#9AA6B7"
+                 HorizontalAlignment="Center" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="1"
+                HorizontalAlignment="Center"
+                Spacing="12">
+      <TextBox x:Name="UsernameBox"
+               Classes="auth-box"
+               Watermark="Ім’я користувача" />
+      <TextBox x:Name="PasswordBox"
+               Classes="auth-box"
+               Watermark="Пароль"
+               PasswordChar="●" />
+      <TextBlock x:Name="ErrorText"
+                 Classes="error-label" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="2"
+                HorizontalAlignment="Center"
+                Spacing="10">
+      <Button x:Name="SubmitButton"
+              Classes="primary-btn"
+              Width="320"
+              Height="46" />
+      <Button x:Name="ToggleButton"
+              Classes="link-btn" />
+    </StackPanel>
+
+    <TextBlock Grid.Row="3"
+               Text="Пароль зберігається у вигляді хешу."
+               FontSize="11"
+               Foreground="#6C7787"
+               HorizontalAlignment="Center" />
+  </Grid>
+</UserControl>

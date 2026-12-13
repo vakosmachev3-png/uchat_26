@@ -1,0 +1,140 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="Window.chat-window">
+    <Setter Property="Background" Value="#0D1118" />
+    <Setter Property="WindowStartupLocation" Value="CenterScreen" />
+  </Style>
+
+  <Style Selector="Button.primary-btn">
+    <Setter Property="Background" Value="#6C62F5" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.link-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="#A8A1FF" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Padding" Value="14,6" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.logout-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="#BBC5D3" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Padding" Value="17,13" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.contact-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Margin" Value="0,2" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.contact-btn.selected">
+    <Setter Property="Background" Value="#222838" />
+  </Style>
+
+  <Style Selector="Border.avatar">
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="Background" Value="#2B3347" />
+  </Style>
+
+  <Style Selector="TextBlock.avatar-letter">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="#E8ECF3" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.contact-name">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="#E8ECF3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.empty-roster">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="#768294" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Margin" Value="10,8" />
+  </Style>
+
+  <Style Selector="Border.bubble">
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Padding" Value="14,10" />
+  </Style>
+
+  <Style Selector="Border.bubble.mine">
+    <Setter Property="Background" Value="#5149BA" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="Border.bubble.peer">
+    <Setter Property="Background" Value="#1A222E" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="TextBlock.msg-sender">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="#A9A0FF" />
+  </Style>
+
+  <Style Selector="TextBlock.msg-text">
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="#ECF0F6" />
+  </Style>
+
+  <Style Selector="TextBlock.msg-time">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="#AAB3C1" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="TextBlock.status-ok">
+    <Setter Property="Foreground" Value="#4ADE80" />
+  </Style>
+
+  <Style Selector="TextBlock.status-warn">
+    <Setter Property="Foreground" Value="#F0B86E" />
+  </Style>
+
+  <Style Selector="TextBox.auth-box">
+    <Setter Property="Width" Value="320" />
+    <Setter Property="Height" Value="46" />
+  </Style>
+  <Style Selector="TextBox.auth-box">
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Padding" Value="12,0" />
+  </Style>
+  <Style Selector="TextBox.msg-box">
+    <Setter Property="MinHeight" Value="46" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.error-label">
+    <Setter Property="Foreground" Value="#F08C8C" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Width" Value="320" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+</Styles>
