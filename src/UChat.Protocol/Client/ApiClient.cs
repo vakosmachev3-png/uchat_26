@@ -105,7 +105,7 @@ public sealed class ApiClient
 
         try
         {
-            return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken) ?? throw newApiException(
+            return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken) ?? throw new ApiException(
                 "empty_response",
                 "The server returned an empty response body.",
                 response.StatusCode);
