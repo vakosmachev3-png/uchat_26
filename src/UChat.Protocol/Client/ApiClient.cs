@@ -44,18 +44,18 @@ public sealed class ApiClient
 
     public async Task LogoutAsync(CancellationToken cancellationToken = default)
     {
-        await SendForBodyAsync(HttpMethod.Post, ApiRoutes.Logout, null, true, cancellationToken);
+        await SendWithoutBodyAsync(HttpMethod.Post, ApiRoutes.Logout, null, true, cancellationToken);
         Volatile.Write(ref _accessToken, null);
     }
 
-    public Task<UserDto[]> GettUsersAsync(CancellationToken cancellationToken = default) =>
+    public Task<UserDto[]> GetUsersAsync(CancellationToken cancellationToken = default) =>
         SendForBodyAsync<UserDto[]>(HttpMethod.Get, ApiRoutes.Users, null, true, cancellationToken);
 
     public Task<MessageDto[]> GetMessagesAsync(string username, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(username, nameof(username));
         return SendForBodyAsync<MessageDto[]>(
-            HttpMethod.Get, ApiRoutes.Conversation(username), null, true, cancellationToken);
+            HttpMethod.Get, ApiRoutes.Convo(username), null, true, cancellationToken);
     }
 
     public Task<MessageDto> SendMessageAsync(SendMessageRequest request, CancellationToken cancellationToken = default)
@@ -73,12 +73,12 @@ public sealed class ApiClient
     }
 
     public Task DeleteMessageAsync(Guid messageId, CancellationToken cancellationToken = default) =>
-        SendForBodyAsync(HttpMethod.Delete, ApiRoutes.Message(messageId), null, true, cancellationToken);
+        SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.Message(messageId), null, true, cancellationToken);
 
     private void setAccessToken(string token)
     {
         if (string.IsNullOrWhiteSpace(token))
-            throw new ArgumentException("invalid_auth_token", "Token cannot be null or whitespace.", nameof(token));
+            throw new ArgumentException("invalid_auth_token", "Token cannot be null or whitespace.");
 
         Volatile.Write(ref _accessToken, token);
     }
@@ -97,7 +97,7 @@ public sealed class ApiClient
             throw await CreateApiExceptionAsync(response, cancellationToken);
         if (response.StatusCode == HttpStatusCode.NoContent)
         {
-            throw new UChatApiException(
+            throw new ApiException(
                 "empty_response",
                 "The server returned no response body.",
                 response.StatusCode);
@@ -105,14 +105,14 @@ public sealed class ApiClient
 
         try
         {
-            return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken) ?? throw new UChatApiException(
+            return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken) ?? throw newApiException(
                 "empty_response",
                 "The server returned an empty response body.",
                 response.StatusCode);
         }
         catch (JsonException exception)
         {
-            throw new UChatApiException(
+            throw new ApiException(
                 "invalid_response",
                 "The server returned an invalid response body.",
                 response.StatusCode,
