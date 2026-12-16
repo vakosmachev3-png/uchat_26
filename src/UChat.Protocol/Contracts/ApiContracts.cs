@@ -1,4 +1,4 @@
-namespace Uchat.Protocol.Contracts;
+namespace UChat.Protocol.Contracts;
 
 public sealed record RegisterRequest(string Username, string Password);
 public sealed record LoginRequest(string Username, string Password);
@@ -13,7 +13,7 @@ public sealed record MessageDto(
     string To,
     string Text,
     DateTimeOffset SentAt,
-    dateTimeOffset? EditedAt = null,
+    DateTimeOffset? EditedAt = null,
     bool IsDeleted = false
 );
 

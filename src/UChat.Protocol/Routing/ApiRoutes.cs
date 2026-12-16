@@ -1,4 +1,4 @@
-namespace Uchat.Protocol.Routing;
+namespace UChat.Protocol.Routing;
 
 public static class ApiRoutes
 {

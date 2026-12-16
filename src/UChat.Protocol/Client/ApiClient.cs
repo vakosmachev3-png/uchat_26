@@ -1,5 +1,5 @@
 using System.Net;
-using system.Net.Http.Headers;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using UChat.Protocol.Contracts;
@@ -9,7 +9,7 @@ namespace UChat.Protocol.Client;
 
 public sealed class ApiClient
 {
-    private static readonly JsonSeralizerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly HttpClient _httpClient;
     private string? _accessToken;
 
