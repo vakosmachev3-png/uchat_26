@@ -39,8 +39,8 @@ This living specification defines the EF Core SQLite storage configuration, sche
 
 ### `ChatMessage`
 * `Id` (`Guid`)
-* `From` (`string`) *(might have to be changed to `Guid`, stays `string` for the MVP)*
-* `To` (`string`) *(might have to be changed to `Guid`, stays `string` for the MVP)*
+* `From` (`Guid`)
+* `To` (`Guid`)
 * `Content` (`string`)
 * `SentAt` (`DateTimeOffset`)
 
@@ -59,7 +59,7 @@ This living specification defines the EF Core SQLite storage configuration, sche
 
 ## 4. Interface Overview (v1.0 MVP)
 
-This part demonstrates iterfaces and their methods. All of the methods shown here are `Task`s and should be called via `await`. Besides, every task should be sent with a `CancellationToken` - a proper example can be found in the testing folder.
+This part demonstrates interfaces and their methods. All of the methods shown here are `Task`s and should be called via `await`. Besides, every task should be sent with a `CancellationToken` - a proper example can be found in the testing folder.
 
 ### `IUserRepository`
 * `FindAccountByIdAsync`
@@ -68,7 +68,7 @@ This part demonstrates iterfaces and their methods. All of the methods shown her
 * `FindAccountByNameAsync`
   - parameters: `string`, `CancellationToken`
   - returns: `StoredAccount`
-* `FindAccountByPhoneAsync`
+* `FindAccountByEmailAsync`
   - parameters: `string`, `CancellationToken`
   - returns: `StoredAccount`
 * `TryCreateAccountAsync`
