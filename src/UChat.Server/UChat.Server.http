@@ -1,0 +1,6 @@
+@UChat.Server_HostAddress = http://localhost:5075
+
+GET {{UChat.Server_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###

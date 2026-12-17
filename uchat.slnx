@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/UChat.App/UChat.App.csproj" />
+    <Project Path="src/UChat.Data/UChat.Data.csproj" />
+    <Project Path="src/UChat.Protocol/UChat.Protocol.csproj" />
+    <Project Path="src/UChat.Security/UChat.Security.csproj" />
+    <Project Path="src/UChat.Server/UChat.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/UChat.Tests/UChat.Tests.csproj" />
+  </Folder>
+</Solution>

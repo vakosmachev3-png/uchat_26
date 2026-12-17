@@ -1,0 +1,110 @@
+# .NET / C# related
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+publish/
+artifacts/
+
+# NuGet & Restore Files
+*.nupkg
+*.snupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+project.lock.json
+project.fragment.lock.json
+*.nuget.props
+*.nuget.targets
+
+# Avalonia UI related
+.avalonia-build-tasks/
+*.xaml.cs.tmp
+AppDir/
+*.AppImage
+*.dmg
+*.msix
+
+# ASP.NET Core and SignalR
+#
+# Local secrets, envs & connection strings
+.env
+.env.*
+!.env.example
+secrets.json
+appsettings.Local.json
+appsettings.*.local.jso
+
+# HTTPS / TLS Certificates & ASP.NET keys
+*.pfx
+*.pem
+*.key
+*.crt
+keys/
+
+# Local chat attachments and user uploads
+uploads/
+wwwroot/uploads/
+
+# npm
+wwwroot/lib/
+node_modules/
+npm-debug.log*
+
+# Database dumps & backups
+*.sql.gz
+*.dump
+*.bak
+dump.sql
+backup.sql
+
+# IDEs / Editors
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.csproj.user
+
+# JetBrains Rider
+.idea/
+*.sln.iml
+
+# VS Code / VSCodium
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Vim / Neovim
+*.swp
+*.swo
+*~
+
+# Operating Systems (Linux / macOS / Windows)
+# Linux
+.directory
+.Trash-*
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
