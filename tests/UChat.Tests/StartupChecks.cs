@@ -23,7 +23,6 @@ internal static class StartupChecks
                 await new SqliteChatRepository().InitializeAsync();
                 Check(Directory.Exists(Path.GetDirectoryName(dbPath)!));
                 Check(File.Exists(dbPath));
-                Console.WriteLine(Path.GetDirectoryName(dbPath)!);
             });
 
             await Run("journal_mode is WAL", async () =>
@@ -43,6 +42,19 @@ internal static class StartupChecks
                 command.CommandText =
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('Users', 'Messages');";
                 Check(Convert.ToInt32(await command.ExecuteScalarAsync()) == 2);
+            });
+
+            await Run("Users table has an Email column (and no PhoneNumber)", async () =>
+            {
+                await using var connection = new SqliteConnection($"Data Source={dbPath}");
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT name FROM pragma_table_info('Users');";
+                var columns = new List<string>();
+                await using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    columns.Add(reader.GetString(0));
+                Check(columns.Contains("Email") && !columns.Contains("PhoneNumber"));
             });
 
             await Run("InitializeAsync is safe to call again (nothing pending)", async () =>

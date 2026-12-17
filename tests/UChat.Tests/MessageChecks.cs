@@ -5,7 +5,7 @@ namespace UChat.ConsoleTests;
 
 /// <summary>
 /// Card 4 verification: IMessageRepository, through the interface only.
-/// Users are seeded through IAccountRepository (Card 3), because messages need existing users.
+/// Users are seeded through IUserRepository (Card 3), because messages need existing users.
 /// </summary>
 internal static class MessageChecks
 {
@@ -28,12 +28,14 @@ internal static class MessageChecks
 
         ChatMessage? m1 = null, m2 = null;
 
-        await Run("AddMessage: alice -> bob returns populated message", async () =>
+        await Run("AddMessage: alice -> bob returns populated message (ids, text, time)", async () =>
         {
+            DateTimeOffset before = DateTimeOffset.UtcNow.AddSeconds(-1);
             m1 = await messages.AddMessageAsync(alice.Id, bob.Id, "Hi Bob!");
             Check(m1 != null);
             Check(m1!.Id != Guid.Empty);
-            Check(m1.From == alice.Username && m1.To == bob.Username && m1.Text == "Hi Bob!");
+            Check(m1.From == alice.Id && m1.To == bob.Id && m1.Text == "Hi Bob!");
+            Check(m1.SentAt >= before && m1.SentAt <= DateTimeOffset.UtcNow.AddSeconds(1));
         });
 
         await Run("AddMessage: bob -> alice and alice -> carol", async () =>
@@ -43,10 +45,10 @@ internal static class MessageChecks
             Check(await messages.AddMessageAsync(alice.Id, carol.Id, "Hey Carol") != null);
         });
 
-        await Run("AddMessage: unknown sender id -> null", async () =>
+        await Run("AddMessage: unknown sender id -> null (foreign key)", async () =>
             Check(await messages.AddMessageAsync(ghostId, bob.Id, "boo") == null));
 
-        await Run("AddMessage: unknown recipient id -> null", async () =>
+        await Run("AddMessage: unknown recipient id -> null (foreign key)", async () =>
             Check(await messages.AddMessageAsync(alice.Id, ghostId, "boo") == null));
 
         await Run("GetConversation(alice, bob): exactly 2 messages", async () =>
@@ -54,9 +56,9 @@ internal static class MessageChecks
             var conv = await messages.GetConversationAsync(alice.Id, bob.Id);
             Check(conv.Count == 2);
             Check(conv.Any(m => m.Id == m1!.Id && m.Text == "Hi Bob!"
-                                && m.From == alice.Username && m.To == bob.Username));
+                                && m.From == alice.Id && m.To == bob.Id));
             Check(conv.Any(m => m.Id == m2!.Id && m.Text == "Hello Alice!"
-                                && m.From == bob.Username && m.To == alice.Username));
+                                && m.From == bob.Id && m.To == alice.Id));
         });
 
         await Run("GetConversation: argument order doesn't matter", async () =>

@@ -10,7 +10,7 @@ namespace UChat.Data
     {
         Task<StoredAccount?> FindAccountByIdAsync(Guid id, CancellationToken cancellationToken = default);
         Task<StoredAccount?> FindAccountByNameAsync(string Username, CancellationToken cancellationToken = default);
-        Task<StoredAccount?> FindAccountByPhoneAsync(string Password, CancellationToken cancellationToken = default);
+        Task<StoredAccount?> FindAccountByEmailAsync(string Email, CancellationToken cancellationToken = default);
         Task<bool> TryCreateAccountAsync(StoredAccount account, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<string>> ListUsernamesAsync(Guid excludeId, CancellationToken cancellationToken = default);
     }

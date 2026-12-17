@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -9,13 +9,11 @@ namespace UChat.Data;
 
 internal class AppDbContext : DbContext
 {
+    private const string DatabasePathVariable = "UCHAT_DATA";
+    private static readonly string? RepositoryRoot = FindRepositoryRoot();
 
     public virtual DbSet<UserData> Users { get; set; }
     public virtual DbSet<MessageData> Messages { get; set; }
-
-    private const string DatabasePathVariable = "UCHAT_DATA";
-    private const string SolutionMarker = "uchat.slnx";
-    private static readonly string? RepositoryRoot = FindRepositoryRoot();
 
     public static string DatabasePath
     {
@@ -37,12 +35,13 @@ internal class AppDbContext : DbContext
         {
             for (var dir = new DirectoryInfo(start); dir != null; dir = dir.Parent)
             {
-                if (File.Exists(Path.Combine(dir.FullName, SolutionMarker)))
+                if (dir.EnumerateFiles("*.sln").Any() || dir.EnumerateFiles("*.slnx").Any())
                     return dir.FullName;
             }
         }
         return null;
     }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         string path = DatabasePath;
@@ -63,6 +62,8 @@ internal class AppDbContext : DbContext
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
+        // The SQLite provider can't ORDER BY / compare DateTimeOffset columns,
+        // so every DateTimeOffset is stored as UTC ticks (INTEGER).
         configurationBuilder.Properties<DateTimeOffset>()
             .HaveConversion<DateTimeOffsetToUtcTicksConverter>();
     }
@@ -73,10 +74,11 @@ internal class AppDbContext : DbContext
         {
             e.HasKey(u => u.Id);
             e.HasIndex(u => u.Username).IsUnique();
+            e.HasIndex(u => u.Email).IsUnique();
             e.Property(u => u.Username).IsRequired();
             e.Property(u => u.PasswordHash).IsRequired();
             e.Property(u => u.PasswordSalt).IsRequired();
-            e.Property(u => u.PhoneNumber).IsRequired();
+            e.Property(u => u.Email).IsRequired();
             e.Property(u => u.CreatedAt).IsRequired();
         });
 
@@ -111,8 +113,8 @@ internal class UserData
     public string Username { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public string PasswordSalt { get; set; } = string.Empty;
-    [Phone]
-    public string PhoneNumber { get; set; } = string.Empty;
+    [EmailAddress]
+    public string Email { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public UserData() { }
