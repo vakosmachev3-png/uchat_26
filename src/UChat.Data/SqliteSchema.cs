@@ -74,7 +74,7 @@ internal class AppDbContext : DbContext
         {
             e.HasKey(u => u.Id);
             e.HasIndex(u => u.Username).IsUnique();
-            e.HasIndex(u => u.Email).IsUnique();
+            e.HasIndex(u => u.Email);
             e.Property(u => u.Username).IsRequired();
             e.Property(u => u.PasswordHash).IsRequired();
             e.Property(u => u.PasswordSalt).IsRequired();
@@ -129,6 +129,9 @@ internal class MessageData
     public UserData? Recipient { get; set; }
     public string Content { get; set; } = string.Empty;
     public DateTimeOffset SentAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public bool IsEdited { get; set; } = false;
+    public DateTimeOffset? EditedAt { get; set; } = null;
 
     public MessageData() { }
 }
