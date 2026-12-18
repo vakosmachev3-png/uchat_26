@@ -38,7 +38,7 @@ public sealed class ApiClientTests
         });
 
         var httpClient = new HttpClient(handler) { BaseAddress = BaseUri };
-        var client = new ApiClient (httpClient);
+        var client = new ApiClient(httpClient);
         await client.LoginAsync(new LoginRequest("alice", "pw"));
         handler.Reset();
         return (client, handler);
