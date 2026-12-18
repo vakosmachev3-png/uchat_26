@@ -136,14 +136,17 @@ public sealed class ApiClientTests
     [InlineData("   ")]
     public async Task Auth_WithBlankToken_ThrowsAndKeepsPreviousToken(string blankToken)
     {
-        // Current behavior throws ArgumentException (with swapped message/paramName).
-        // Update this assertion if setAccessToken is changed to throw ApiException.
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
-            Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse(blankToken, "alice"))));
+            Task.FromResult(
+                StubHttpMessageHandler.JsonResponse(
+                    new AuthResponse(blankToken, "alice"))));
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            client.LoginAsync(new LoginRequest("alice", "pw"), TestContext.Current.CancellationToken));
+        var exception = await Assert.ThrowsAsync<ApiException>(() =>
+            client.LoginAsync(
+                new LoginRequest("alice", "pw"),
+                TestContext.Current.CancellationToken));
 
+        Assert.Equal("invalid_auth_token", exception.Code);
         Assert.Equal("seed-token", client.GetAccessToken());
     }
 
