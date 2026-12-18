@@ -18,7 +18,7 @@ public static class ServiceCollectionExtensions
                         .Select(e => e.ErrorMessage)
                         .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))
                         ?? "The request payload is invalid";
-                    
+
                     return ApiErrorResults.BadRequest("validation_error", firstError);
                 };
             });
