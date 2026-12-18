@@ -49,8 +49,8 @@ internal sealed class StubHttpMessageHandler(
         HttpStatusCode status = HttpStatusCode.OK) =>
         new(status)
         {
-            Content= new StringContent(content, Encoding.UTF8, mediaType)
+            Content = new StringContent(content, Encoding.UTF8, mediaType)
         };
-    
+
     public static HttpResponseMessage EmptyResponse(HttpStatusCode status) => new(status);
 }
