@@ -121,6 +121,14 @@ internal static class AccountChecks
             Check(names.Contains(carol.Username));
         });
 
+        await Run("FindAccountByEmail: empty or whitespace email -> null (even when no-email users exist)", async () =>
+        {
+            var noEmail = TestData.MakeAccount("noemail_lookup_" + s, "");
+            Check(await users.TryCreateAccountAsync(noEmail));
+            Check(await users.FindAccountByEmailAsync("") == null);
+            Check(await users.FindAccountByEmailAsync("   ") == null);
+        });
+
         await Run("ListUsernames: excluding unknown id returns everyone", async () =>
         {
             var names = await users.ListUsernamesAsync(ghostId);
