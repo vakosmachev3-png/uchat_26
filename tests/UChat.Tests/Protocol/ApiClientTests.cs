@@ -1,0 +1,423 @@
+using System.Net;
+using System.Text.Json;
+using UChat.Protocol.Client;
+using UChat.Protocol.Contracts;
+using UChat.Protocol.Routing;
+using Xunit;
+
+namespace UChat.Tests.Protocol;
+
+public sealed class ApiClientTests
+{
+    private static readonly Uri BaseUri = new("http://localhost");
+    private static readonly Guid SampleMessageId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+    private static readonly DateTimeOffset SampleTime = new(2026, 12, 17, 12, 0, 0, TimeSpan.FromHours(2));
+
+    private static (ApiClient Client, StubHttpMessageHandler Handler) CreateClient(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder)
+    {
+        var handler = new StubHttpMessageHandler(responder);
+        var httpClient = new HttpClient(handler) { BaseAddress = BaseUri };
+        return (new ApiClient(httpClient), handler);
+    }
+
+    private static async Task<(ApiClient Client, StubHttpMessageHandler Handler)> CreateAuthenticatedClient(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder,
+        string initialToken = "seed-token")
+    {
+        var seeded = false;
+        StubHttpMessageHandler? handler = null;
+        handler = new StubHttpMessageHandler((req, ct) =>
+        {
+            if (!seeded)
+            {
+                seeded = true;
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse(initialToken, "alice")));
+            }
+            return responder(req, ct);
+        });
+
+        var httpClient = new HttpClient(handler) { BaseAddress = BaseUri };
+        var client = new ApiClient (httpClient);
+        await client.LoginAsync(new LoginRequest("alice", "pw"));
+        handler.Reset();
+        return (client, handler);
+    }
+
+    [Fact]
+    public void Constructor_ThrowsWhenHttpClientIsNull()
+    {
+        var ex = Assert.Throws<ArgumentNullException>(() => new ApiClient(null!));
+        Assert.Equal("httpClient", ex.ParamName);
+    }
+
+    [Fact]
+    public void Constructor_ThrowsWhenBaseAddressIsMissing()
+    {
+        using var httpClient = new HttpClient();
+        var ex = Assert.Throws<ArgumentException>(() => new ApiClient(httpClient));
+        Assert.Equal("httpClient", ex.ParamName);
+    }
+
+    [Fact]
+    public void NewClient_HasNullAccessToken()
+    {
+        var (client, _) = CreateClient((_, _) => Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.OK)));
+        Assert.Null(client.GetAccessToken());
+    }
+
+    [Fact]
+    public async Task RegisterAsync_PostsCamelCaseWithoutAuthAndStoresToken()
+    {
+        var (client, handler) = CreateClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(
+                new AuthResponse("reg-token", "alice"),
+                HttpStatusCode.Created)));
+
+        var result = await client.RegisterAsync(new RegisterRequest("alice", "secret"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Post, handler.LastMethod);
+        Assert.Equal(ApiRoutes.Register, handler.LastRequestUri?.PathAndQuery);
+        Assert.Null(handler.LastAuthHeader);
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal("alice", body.RootElement.GetProperty("username").GetString());
+        Assert.Equal("secret", body.RootElement.GetProperty("password").GetString());
+
+        Assert.Equal(new AuthResponse("reg-token", "alice"), result);
+        Assert.Equal("reg-token", client.GetAccessToken());
+    }
+
+    [Fact]
+    public async Task LoginAsync_OverwritesExistingTokenWithoutAuthHeader()
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse("new-token", "bob"))));
+
+        var result = await client.LoginAsync(new LoginRequest("bob", "pw2"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Post, handler.LastMethod);
+        Assert.Equal(ApiRoutes.Login, handler.LastRequestUri?.PathAndQuery);
+        Assert.Null(handler.LastAuthHeader);
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal("bob", body.RootElement.GetProperty("username").GetString());
+        Assert.Equal("pw2", body.RootElement.GetProperty("password").GetString());
+
+        Assert.Equal(new AuthResponse("new-token", "bob"), result);
+        Assert.Equal("new-token", client.GetAccessToken());
+    }
+
+    [Theory]
+    [InlineData("register", HttpStatusCode.Conflict)]
+    [InlineData("login", HttpStatusCode.Unauthorized)]
+    public async Task FailedAuth_ThrowsApiExceptionAndKeepsExistingToken(string action, HttpStatusCode status)
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(
+                new ErrorResponse("auth_failed", "Auth failed."),
+                status)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => action switch
+        {
+            "register" => client.RegisterAsync(new RegisterRequest("alice", "pw"), TestContext.Current.CancellationToken),
+            "login" => client.LoginAsync(new LoginRequest("alice", "wrong"), TestContext.Current.CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        });
+
+        Assert.Equal("auth_failed", ex.Code);
+        Assert.Equal("Auth failed.", ex.Message);
+        Assert.Equal(status, ex.StatusCode);
+        Assert.Equal("seed-token", client.GetAccessToken());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Auth_WithBlankToken_ThrowsAndKeepsPreviousToken(string blankToken)
+    {
+        // Current behavior throws ArgumentException (with swapped message/paramName).
+        // Update this assertion if setAccessToken is changed to throw ApiException.
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse(blankToken, "alice"))));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.LoginAsync(new LoginRequest("alice", "pw"), TestContext.Current.CancellationToken));
+
+        Assert.Equal("seed-token", client.GetAccessToken());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.NoContent)]
+    public async Task LogoutAsync_PostsWithBearerNoBodyAndClearsToken(HttpStatusCode status)
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(status)));
+
+        await client.LogoutAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Post, handler.LastMethod);
+        Assert.Equal(ApiRoutes.Logout, handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Null(handler.LastBody);
+        Assert.Null(client.GetAccessToken());
+    }
+
+    [Fact]
+    public async Task LogoutAsync_OnFailure_ThrowsAndPreservesToken()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(
+                new ErrorResponse("logout_error", "Failed."),
+                HttpStatusCode.InternalServerError)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.LogoutAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("logout_error", ex.Code);
+        Assert.Equal(HttpStatusCode.InternalServerError, ex.StatusCode);
+        Assert.Equal("seed-token", client.GetAccessToken());
+    }
+
+    [Theory]
+    [InlineData("logout")]
+    [InlineData("users")]
+    [InlineData("messages")]
+    [InlineData("send")]
+    [InlineData("edit")]
+    [InlineData("delete")]
+    public async Task AuthenticatedEndpoints_WithoutToken_ThrowNotAuthenticatedAndSendNoRequest(string action)
+    {
+        var (client, handler) = CreateClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.OK)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => action switch
+        {
+            "logout" => client.LogoutAsync(TestContext.Current.CancellationToken),
+            "users" => client.GetUsersAsync(TestContext.Current.CancellationToken),
+            "messages" => client.GetMessagesAsync("bob", TestContext.Current.CancellationToken),
+            "send" => client.SendMessageAsync(new SendMessageRequest("bob", "hi"), TestContext.Current.CancellationToken),
+            "edit" => client.EditMessageAsync(SampleMessageId, new EditMessageRequest("hi"), TestContext.Current.CancellationToken),
+            "delete" => client.DeleteMessageAsync(SampleMessageId, TestContext.Current.CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        });
+
+        Assert.Equal("not_authenticated", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData("register", "request")]
+    [InlineData("login", "request")]
+    [InlineData("messages", "username")]
+    [InlineData("send", "request")]
+    [InlineData("edit", "request")]
+    public async Task Methods_WithNullArgument_ThrowArgumentNullException(string action, string expectedParam)
+    {
+        var (client, handler) = CreateClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.OK)));
+
+        var ex = await Assert.ThrowsAsync<ArgumentNullException>(() => action switch
+        {
+            "register" => client.RegisterAsync(null!, TestContext.Current.CancellationToken),
+            "login" => client.LoginAsync(null!, TestContext.Current.CancellationToken),
+            "messages" => client.GetMessagesAsync(null!, TestContext.Current.CancellationToken),
+            "send" => client.SendMessageAsync(null!, TestContext.Current.CancellationToken),
+            "edit" => client.EditMessageAsync(SampleMessageId, null!, TestContext.Current.CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        });
+
+        Assert.Equal(expectedParam, ex.ParamName);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_GetsUsersWithBearerToken()
+    {
+        UserDto[] expected = [new("alice"), new("bob")];
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var users = await client.GetUsersAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Get, handler.LastMethod);
+        Assert.Equal(ApiRoutes.Users, handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Equal(expected, users);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_HandlesEmptyArray()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("[]")));
+
+        var users = await client.GetUsersAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(users);
+    }
+
+    [Fact]
+    public async Task GetMessagesAsync_EscapesUsernameAndReturnsMessages()
+    {
+        MessageDto[] expected = [new(SampleMessageId, "alice", "a&b=c", "hi", SampleTime)];
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var messages = await client.GetMessagesAsync("a&b=c", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Get, handler.LastMethod);
+        Assert.Equal("/api/messages?withUsername=a%26b%3Dc", handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Equal(expected, messages);
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_PostsPayloadWithBearerAndReturnsMessageDto()
+    {
+        var expected = new MessageDto(SampleMessageId, "alice", "bob", "hello", SampleTime);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected, HttpStatusCode.Created)));
+
+        var result = await client.SendMessageAsync(new SendMessageRequest("bob", "hello"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Post, handler.LastMethod);
+        Assert.Equal(ApiRoutes.Messages, handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal("bob", body.RootElement.GetProperty("to").GetString());
+        Assert.Equal("hello", body.RootElement.GetProperty("text").GetString());
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public async Task EditMessageAsync_PatchesMessageRouteAndReturnsUpdatedDto()
+    {
+        var editedAt = SampleTime.AddMinutes(5);
+        var expected = new MessageDto(SampleMessageId, "alice", "bob", "edited", SampleTime, editedAt);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.EditMessageAsync(SampleMessageId, new EditMessageRequest("edited"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Patch, handler.LastMethod);
+        Assert.Equal($"/api/messages/{SampleMessageId:D}", handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal("edited", body.RootElement.GetProperty("text").GetString());
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent)]
+    [InlineData(HttpStatusCode.OK)]
+    public async Task DeleteMessageAsync_DeletesMessageRouteWithoutBody(HttpStatusCode status)
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(status)));
+
+        await client.DeleteMessageAsync(SampleMessageId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Delete, handler.LastMethod);
+        Assert.Equal($"/api/messages/{SampleMessageId:D}", handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Null(handler.LastBody);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, "<html>502</html>", "text/html")]
+    [InlineData(HttpStatusCode.InternalServerError, "", "application/json")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "null", "application/json")]
+    public async Task NonSuccessWithUnusableErrorBody_FallsBackToHttpError(
+        HttpStatusCode status,
+        string content,
+        string mediaType)
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse(content, mediaType, status)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("http_error", ex.Code);
+        Assert.Equal($"The server returned HTTP {(int)status}.", ex.Message);
+        Assert.Equal(status, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task SuccessNoContent_OnBodyEndpoint_ThrowsEmptyResponse()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.NoContent)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("empty_response", ex.Code);
+        Assert.Equal(HttpStatusCode.NoContent, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task SuccessJsonNull_OnBodyEndpoint_ThrowsEmptyResponse()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("null", "application/json")));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("empty_response", ex.Code);
+        Assert.Equal(HttpStatusCode.OK, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task SuccessMalformedJson_ThrowsInvalidResponseWithJsonException()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("{bad-json", "application/json")));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("invalid_response", ex.Code);
+        Assert.Equal(HttpStatusCode.OK, ex.StatusCode);
+        Assert.IsAssignableFrom<JsonException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task Timeout_WhenCallerTokenNotCanceled_ThrowsTimeoutApiException()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException("Simulated timeout")));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task CallerCancellation_PropagatesOperationCanceledExceptionUnwrapped()
+    {
+        using var cts = new CancellationTokenSource();
+        var (client, _) = await CreateAuthenticatedClient((_, ct) =>
+            Task.FromException<HttpResponseMessage>(new OperationCanceledException(ct)));
+
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetUsersAsync(cts.Token));
+    }
+
+    [Fact]
+    public async Task HttpRequestException_ThrowsServerUnavailableApiException()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("Connection refused")));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("server_unavailable", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.IsType<HttpRequestException>(ex.InnerException);
+    }
+}
