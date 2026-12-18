@@ -12,6 +12,12 @@ if (!int.TryParse(portArg, out int port) || port is < 1 or > 65535)
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Host.UseDefaultServiceProvider(options =>
+{
+    options.ValidateOnBuild = true;
+    options.ValidateScopes = true;
+});
+
 builder.Services.AddUChatServer();
 
 var app = builder.Build();

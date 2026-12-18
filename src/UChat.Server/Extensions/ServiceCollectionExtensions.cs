@@ -1,11 +1,33 @@
+using Microsoft.AspNetCore.Mvc;
+using UChat.Data;
+using UChat.Server.Contracts;
+
 namespace UChat.Server.Extensions;
 
 public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddUChatServer(this IServiceCollection services)
     {
-        services.AddControllers();
+        services.AddControllers()
+            .ConfigureApiBehaviorOptions(options =>
+            {
+                options.InvalidModelStateResponseFactory = context =>
+                {
+                    var firstError = context.ModelState.Values
+                        .SelectMany(v => v.Errors)
+                        .Select(e => e.ErrorMessage)
+                        .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))
+                        ?? "The request payload is invalid";
+                    
+                    return ApiErrorResults.BadRequest("validation_error", firstError);
+                };
+            });
+
         services.AddHealthChecks();
+
+        services.AddSingleton<SqliteChatRepository>();
+        services.AddSingleton<IUserRepository>(sp => sp.GetRequiredService<SqliteChatRepository>());
+        services.AddSingleton<IMessageRepository>(sp => sp.GetRequiredService<SqliteChatRepository>());
 
         return services;
     }
