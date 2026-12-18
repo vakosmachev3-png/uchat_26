@@ -11,8 +11,8 @@ using UChat.Data;
 namespace UChat.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261217083446_RenameUserPhoneToEmail")]
-    partial class RenameUserPhoneToEmail
+    [Migration("20261218174713_EditDeleteMessage")]
+    partial class EditDeleteMessage
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -29,6 +29,12 @@ namespace UChat.Data.Migrations
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<long?>("EditedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsEdited")
+                        .HasColumnType("INTEGER");
 
                     b.Property<Guid>("RecipientId")
                         .HasColumnType("TEXT");
@@ -77,8 +83,7 @@ namespace UChat.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Email")
-                        .IsUnique();
+                    b.HasIndex("Email");
 
                     b.HasIndex("Username")
                         .IsUnique();
