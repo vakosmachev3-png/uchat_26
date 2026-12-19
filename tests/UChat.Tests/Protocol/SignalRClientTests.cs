@@ -99,7 +99,13 @@ public sealed class SignalRClientTests
                         return;
                     }
 
-                    if (context.WebSockets.IsWebSocketRequest)
+                    var isPersistentConnection =
+                        context.WebSockets.IsWebSocketRequest ||
+                        (context.Request.Path == ApiRoutes.ChatHub
+                         && context.Request.Query.ContainsKey("id")
+                         && HttpMethods.IsGet(context.Request.Method));
+
+                    if (isPersistentConnection)
                     {
                         tracker.SetActive(context);
                         try
@@ -253,14 +259,34 @@ public sealed class SignalRClientTests
         await client.StartAsync(ct);
 
         var msg = new MessageDto(SampleMessageId, "alice", "bob", "hello", SampleTime);
+        var updated = msg with { Text = "edited", EditedAt = SampleTime.AddMinutes(1) };
+        var deleted = new MessageDeletedEvent(SampleMessageId);
+
+        // Phase 1: ReceiveMessage has no subscribers; MessageUpdated confirms delivery completed
+        var updatedBarrier = new TaskCompletionSource<MessageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void BarrierHandler(MessageDto m)
+        {
+            if (m.Id == updated.Id && m.EditedAt == updated.EditedAt)
+                updatedBarrier.TrySetResult(m);
+        }
+
+        client.MessageUpdated += BarrierHandler;
         await host.HubContext.Clients.All.SendAsync("ReceiveMessage", msg, ct);
-        await host.HubContext.Clients.All.SendAsync("MessageUpdated", msg with { EditedAt = SampleTime.AddMinutes(1) }, ct);
-        await host.HubContext.Clients.All.SendAsync("MessageDeleted", new MessageDeletedEvent(SampleMessageId), ct);
+        await host.HubContext.Clients.All.SendAsync("MessageUpdated", updated, ct);
+        Assert.Equal(updated, await updatedBarrier.Task.WaitAsync(EventTimeout, ct));
+        client.MessageUpdated -= BarrierHandler;
 
+        // Phase 2: MessageUpdated and MessageDeleted have no subscribers; filter sentinel by distinct Id
+        var sentinel = msg with { Id = Guid.NewGuid(), Text = "sentinel" };
         var sentinelTcs = new TaskCompletionSource<MessageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
-        client.MessageReceived += m => sentinelTcs.TrySetResult(m);
+        client.MessageReceived += m =>
+        {
+            if (m.Id == sentinel.Id)
+                sentinelTcs.TrySetResult(m);
+        };
 
-        var sentinel = msg with { Text = "sentinel" };
+        await host.HubContext.Clients.All.SendAsync("MessageUpdated", updated, ct);
+        await host.HubContext.Clients.All.SendAsync("MessageDeleted", deleted, ct);
         await host.HubContext.Clients.All.SendAsync("ReceiveMessage", sentinel, ct);
 
         Assert.Equal(sentinel, await sentinelTcs.Task.WaitAsync(EventTimeout, ct));

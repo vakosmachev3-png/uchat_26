@@ -572,7 +572,7 @@ public sealed class ApiClientTests
     }
 
     [Fact]
-    public async Task TimeoutDuringBodyRead_CurrentlyPropagatesRawOperationCanceledException()
+    public async Task TimeoutDuringBodyRead_ThrowsTimeoutApiException()
     {
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -580,8 +580,12 @@ public sealed class ApiClientTests
                 Content = new ThrowingReadContent()
             }));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
             client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
     }
 
     [Fact]
