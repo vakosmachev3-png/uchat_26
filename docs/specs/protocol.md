@@ -1,43 +1,80 @@
-# Protocol & API Specification
+# uchat protocol
 
-← [Docs Hub](../README.md) · [Database Spec](database.md) · [Module Boundaries](../architecture/dependencies.md)
+## what this project is for
 
-This living specification defines the HTTP routes, status codes, DTO contracts, and SignalR events shared between `UChat.Server`, `UChat.Protocol`, and `UChat.App`.
+the project defines how the Avalonia app and the server exchange data
 
----
+- the app uses `ApiClient` for HTTP requests;
+- the server uses shared DTOs for requests and responses;
+- the app uses `SignalRClient` to receive live chat updates;
+- protocol does not contain database or user interface code.
 
-## 1. Authentication & Transport
+## files
 
-* **Header:** Protected endpoints require `Authorization: Bearer <token>`.
-* **Content-Type:** `application/json` for all request and response bodies.
-* **Standard HTTP Status Codes:**
-  * `200 OK` — Successful read, login, or logout.
-  * `201 Created` — Account registered or message persisted.
-  * `400 Bad Request` — Validation failure (empty/oversized message, weak/invalid input).
-  * `401 Unauthorized` — Invalid credentials or missing/expired Bearer token.
-  * `404 Not Found` — Target recipient or resource does not exist.
-  * `409 Conflict` — Username/login already registered.
+- `Contracts/ApiContracts.cs` contains request, response, and event types;
+- `Routing/ApiRoutes.cs` contains HTTP and SignalR routes;
+- `Client/ApiClient.cs` sends HTTP requests and stores the access token;
+- `Client/ApiException.cs` describes errors returned by `ApiClient`;
+- `SignalR/SignalRClient.cs` manages the SignalR connection and receives chat events.
 
----
+## contracts
 
-## 2. REST Endpoints (v1.0 MVP)
+- `RegisterRequest` contains `Username` and `Password`;
+- `LoginRequest` contains `Username` and `Password`;
+- `AuthResponse` contains the access token and username;
+- `UserDto` contains the username shown in the user list;
+- `SendMessageRequest` contains the recipient username and message text;
+- `MessageDto` contains the message id, sender, recipient, text, and timestamps;
+- `EditMessageRequest` contains the new message text;
+- `MessageDeletedEvent` contains the id of a deleted message;
+- `ErrorResponse` contains an error code and message.
 
-| Method | Route | Auth | Request DTO | Success Response | Error Codes |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Public | — | `200 OK` | — |
-| `POST` | `/api/auth/register` | Public | `RegisterRequest` | `201 Created` (`AuthResponse`) | `400`, `409` |
-| `POST` | `/api/auth/login` | Public | `LoginRequest` | `200 OK` (`AuthResponse`) | `400`, `401` |
-| `POST` | `/api/auth/logout` | Bearer | — | `200 OK` | `401` |
-| `GET` | `/api/users` | Bearer | — | `200 OK` (`UserDto[]`) | `401` |
-| `GET` | `/api/chats/{userId}/messages` | Bearer | — | `200 OK` (`MessageDto[]`) | `401`, `404` |
-| `POST` | `/api/messages` | Bearer | `SendMessageRequest` | `201 Created` (`MessageDto`) | `400`, `401`, `404` |
+IDs use `Guid`. message times use `DateTimeOffset`.
 
-*(Update this table when adding future endpoints such as `/api/rooms` or `PATCH /api/messages/{id}` in post-MVP releases.)*
+## HTTP client
 
----
+`ApiClient` provides methods for registration, login, logout, loading users and conversation history, and sending, editing, and deleting messages.
 
-## 3. SignalR Hub Events
+after successful registration or login, `ApiClient` stores the access token and adds it to protected requests. after successful logout, it clears the token.
 
-* **Hub Route:** `/hubs/chat` (authenticated via Bearer token).
-* **Server → Client Events:**
-  * `ReceiveMessage(MessageDto message)` — Pushed to the recipient (and sender's active sessions) immediately after `POST /api/messages` persists to SQLite.
+failed requests are returned as `ApiException`. the exception contains an error code and, when available, the HTTP status code.
+
+## HTTP routes
+
+`ApiClient` uses these routes:
+
+- `POST /api/auth/register` registers an account;
+- `POST /api/auth/login` signs in with a username and password;
+- `POST /api/auth/logout` ends the current session;
+- `GET /api/users` loads the user list;
+- `GET /api/messages?withUsername={username}` loads a conversation;
+- `POST /api/messages` sends a message;
+- `PATCH /api/messages/{id}` edits a message;
+- `DELETE /api/messages/{id}` deletes a message.
+
+protected routes require a Bearer token. the protocol client uses `/api/messages?withUsername={username}` for conversation history.
+
+the database stores user ids as `Guid`, while `MessageDto` contains usernames. the server maps between them.
+
+edit and delete calls are defined in protocol. their full behavior also depends on support in the server and database.
+
+## SignalR
+
+`SignalRClient` connects to `/hubs/chat` and gets its access token from `ApiClient`:
+
+- `ReceiveMessage` carries a new `MessageDto`;
+- `MessageUpdated` carries an updated `MessageDto`;
+- `MessageDeleted` carries a `MessageDeletedEvent`.
+
+messages are sent, edited, and deleted through HTTP. SignalR delivers updates to connected clients.
+
+`SignalRClient` exposes the connection state and the `Reconnecting`, `Reconnected`, and `Closed` events. automatic reconnect applies after an established connection drops; the app handles errors from the initial connection separately.
+
+after reconnecting, the app reloads the open conversation and avoids displaying duplicate messages. SignalR callbacks may run outside the Avalonia UI thread, so the app switches to the UI thread before updating the interface.
+
+## errors
+
+- server errors use `ErrorResponse` when the response contains an error body;
+- connection failures and timeouts are reported as `ApiException`;
+- caller-requested cancellation remains a cancellation;
+- the app uses the exception code and HTTP status to show an appropriate message.

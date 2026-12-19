@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using UChat.Protocol.Client;
 using UChat.Protocol.Contracts;
@@ -26,8 +27,7 @@ public sealed class ApiClientTests
         string initialToken = "seed-token")
     {
         var seeded = false;
-        StubHttpMessageHandler? handler = null;
-        handler = new StubHttpMessageHandler((req, ct) =>
+        var handler = new StubHttpMessageHandler((req, ct) =>
         {
             if (!seeded)
             {
@@ -42,6 +42,32 @@ public sealed class ApiClientTests
         await client.LoginAsync(new LoginRequest("alice", "pw"));
         handler.Reset();
         return (client, handler);
+    }
+
+    private sealed class ThrowingReadContent : HttpContent
+    {
+        public ThrowingReadContent()
+        {
+            Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.FromException(new TaskCanceledException("Simulated body read timeout"));
+
+        protected override Task SerializeToStreamAsync(
+            Stream stream,
+            TransportContext? context,
+            CancellationToken cancellationToken) =>
+            Task.FromException(new TaskCanceledException("Simulated body read timeout"));
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+            Task.FromException<Stream>(new TaskCanceledException("Simulated body read timeout"));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     [Fact]
@@ -89,6 +115,23 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task RegisterAsync_WhileAuthenticated_OmitsAuthHeaderAndOverwritesToken()
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(
+                new AuthResponse("reg-token", "bob"),
+                HttpStatusCode.Created)));
+
+        var result = await client.RegisterAsync(new RegisterRequest("bob", "pw2"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Post, handler.LastMethod);
+        Assert.Equal(ApiRoutes.Register, handler.LastRequestUri?.PathAndQuery);
+        Assert.Null(handler.LastAuthHeader);
+        Assert.Equal(new AuthResponse("reg-token", "bob"), result);
+        Assert.Equal("reg-token", client.GetAccessToken());
+    }
+
+    [Fact]
     public async Task LoginAsync_OverwritesExistingTokenWithoutAuthHeader()
     {
         var (client, handler) = await CreateAuthenticatedClient((_, _) =>
@@ -132,18 +175,28 @@ public sealed class ApiClientTests
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task Auth_WithBlankToken_ThrowsAndKeepsPreviousToken(string blankToken)
+    [InlineData("register", """{"token":"","username":"alice"}""")]
+    [InlineData("register", """{"token":"   ","username":"alice"}""")]
+    [InlineData("register", """{"token":null,"username":"alice"}""")]
+    [InlineData("register", """{"username":"alice"}""")]
+    [InlineData("login", """{"token":"","username":"alice"}""")]
+    [InlineData("login", """{"token":"   ","username":"alice"}""")]
+    [InlineData("login", """{"token":null,"username":"alice"}""")]
+    [InlineData("login", """{"username":"alice"}""")]
+    public async Task Auth_WithBlankNullOrMissingToken_ThrowsAndKeepsPreviousToken(string action, string rawJson)
     {
-        // Current behavior throws ArgumentException (with swapped message/paramName).
-        // Update this assertion if setAccessToken is changed to throw ApiException.
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
-            Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse(blankToken, "alice"))));
+            Task.FromResult(StubHttpMessageHandler.RawResponse(rawJson)));
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            client.LoginAsync(new LoginRequest("alice", "pw"), TestContext.Current.CancellationToken));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => action switch
+        {
+            "register" => client.RegisterAsync(new RegisterRequest("alice", "pw"), TestContext.Current.CancellationToken),
+            "login" => client.LoginAsync(new LoginRequest("alice", "pw"), TestContext.Current.CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        });
 
+        Assert.Equal("invalid_auth_token", ex.Code);
+        Assert.Null(ex.StatusCode);
         Assert.Equal("seed-token", client.GetAccessToken());
     }
 
@@ -165,6 +218,22 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task LogoutAsync_SubsequentProtectedCall_ThrowsNotAuthenticatedWithoutHttpCall()
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.NoContent)));
+
+        await client.LogoutAsync(TestContext.Current.CancellationToken);
+        handler.Reset();
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("not_authenticated", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Fact]
     public async Task LogoutAsync_OnFailure_ThrowsAndPreservesToken()
     {
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
@@ -177,6 +246,47 @@ public sealed class ApiClientTests
         Assert.Equal("logout_error", ex.Code);
         Assert.Equal(HttpStatusCode.InternalServerError, ex.StatusCode);
         Assert.Equal("seed-token", client.GetAccessToken());
+    }
+
+    [Fact]
+    public async Task GetAccessToken_ConcurrentReadsDuringLoginAndLogout_NeverReturnCorruptValue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri?.PathAndQuery == ApiRoutes.Login)
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse("token-a", "alice")));
+
+            return Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.NoContent));
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = BaseUri };
+        var client = new ApiClient(httpClient);
+        var done = false;
+
+        var readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+        {
+            while (!Volatile.Read(ref done))
+            {
+                var token = client.GetAccessToken();
+                Assert.True(token is null || token == "token-a");
+            }
+        }, ct)).ToArray();
+
+        try
+        {
+            for (var i = 0; i < 50; i++)
+            {
+                await client.LoginAsync(new LoginRequest("alice", "pw"), ct);
+                await client.LogoutAsync(ct);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref done, true);
+        }
+
+        await Task.WhenAll(readers);
     }
 
     [Theory]
@@ -229,6 +339,21 @@ public sealed class ApiClientTests
         });
 
         Assert.Equal(expectedParam, ex.ParamName);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GetMessagesAsync_WithEmptyOrWhitespaceUsername_ThrowsArgumentException(string username)
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("[]")));
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.GetMessagesAsync(username, TestContext.Current.CancellationToken));
+
+        Assert.Equal("username", ex.ParamName);
         Assert.Equal(0, handler.CallCount);
     }
 
@@ -327,8 +452,25 @@ public sealed class ApiClientTests
         Assert.Null(handler.LastBody);
     }
 
+    [Fact]
+    public async Task DeleteMessageAsync_OnNotFoundErrorResponse_ThrowsMappedApiException()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(
+                new ErrorResponse("message_not_found", "Message not found."),
+                HttpStatusCode.NotFound)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
+            client.DeleteMessageAsync(SampleMessageId, TestContext.Current.CancellationToken));
+
+        Assert.Equal("message_not_found", ex.Code);
+        Assert.Equal("Message not found.", ex.Message);
+        Assert.Equal(HttpStatusCode.NotFound, ex.StatusCode);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadGateway, "<html>502</html>", "text/html")]
+    [InlineData(HttpStatusCode.BadRequest, "{bad-json", "application/json")]
     [InlineData(HttpStatusCode.InternalServerError, "", "application/json")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "null", "application/json")]
     public async Task NonSuccessWithUnusableErrorBody_FallsBackToHttpError(
@@ -344,6 +486,18 @@ public sealed class ApiClientTests
         Assert.Equal("http_error", ex.Code);
         Assert.Equal($"The server returned HTTP {(int)status}.", ex.Message);
         Assert.Equal(status, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task NonSuccessEmptyJsonObject_CurrentlyDeserializesNullCodeInsteadOfFallback()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("{}", "application/json", HttpStatusCode.BadRequest)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Null(ex.Code);
+        Assert.Equal(HttpStatusCode.BadRequest, ex.StatusCode);
     }
 
     [Fact]
@@ -370,11 +524,13 @@ public sealed class ApiClientTests
         Assert.Equal(HttpStatusCode.OK, ex.StatusCode);
     }
 
-    [Fact]
-    public async Task SuccessMalformedJson_ThrowsInvalidResponseWithJsonException()
+    [Theory]
+    [InlineData("")]
+    [InlineData("{bad-json")]
+    public async Task SuccessEmptyOrMalformedJson_ThrowsInvalidResponseWithJsonException(string rawJson)
     {
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
-            Task.FromResult(StubHttpMessageHandler.RawResponse("{bad-json", "application/json")));
+            Task.FromResult(StubHttpMessageHandler.RawResponse(rawJson, "application/json")));
 
         var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
 
@@ -384,12 +540,48 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task SuccessEmptyJsonObject_OnMessageDtoEndpoint_CurrentlyDeserializesDefaultFields()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("{}", "application/json")));
+
+        var result = await client.SendMessageAsync(
+            new SendMessageRequest("bob", "hi"),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(Guid.Empty, result.Id);
+        Assert.Null(result.From);
+        Assert.Null(result.To);
+        Assert.Null(result.Text);
+        Assert.Equal(default, result.SentAt);
+        Assert.Null(result.EditedAt);
+        Assert.False(result.IsDeleted);
+    }
+
+    [Fact]
     public async Task Timeout_WhenCallerTokenNotCanceled_ThrowsTimeoutApiException()
     {
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
             Task.FromException<HttpResponseMessage>(new TaskCanceledException("Simulated timeout")));
 
         var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task TimeoutDuringBodyRead_ThrowsTimeoutApiException()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ThrowingReadContent()
+            }));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
+            client.GetUsersAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal("timeout", ex.Code);
         Assert.Null(ex.StatusCode);
@@ -419,5 +611,26 @@ public sealed class ApiClientTests
         Assert.Equal("server_unavailable", ex.Code);
         Assert.Null(ex.StatusCode);
         Assert.IsType<HttpRequestException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task BaseAddressWithSubpath_CurrentlyStrippedByLeadingSlashInApiRoutes()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri?.AbsolutePath == ApiRoutes.Login)
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse("seed-token", "alice")));
+
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(Array.Empty<UserDto>()));
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/uchat/") };
+        var client = new ApiClient(httpClient);
+        await client.LoginAsync(new LoginRequest("alice", "pw"), TestContext.Current.CancellationToken);
+        handler.Reset();
+
+        await client.GetUsersAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("http://localhost/api/users", handler.LastRequestUri?.AbsoluteUri);
     }
 }

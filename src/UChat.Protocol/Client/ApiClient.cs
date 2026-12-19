@@ -22,14 +22,14 @@ public sealed class ApiClient
         }
     }
 
-    public string? GetAccessToken() => _accessToken;
+    public string? GetAccessToken() => Volatile.Read(ref _accessToken);
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request, nameof(request));
         var response = await SendForBodyAsync<AuthResponse>(
             HttpMethod.Post, ApiRoutes.Register, request, false, cancellationToken);
-        setAccessToken(response.Token);
+        SetAccessToken(response.Token);
         return response;
     }
 
@@ -38,7 +38,7 @@ public sealed class ApiClient
         ArgumentNullException.ThrowIfNull(request, nameof(request));
         var response = await SendForBodyAsync<AuthResponse>(
             HttpMethod.Post, ApiRoutes.Login, request, false, cancellationToken);
-        setAccessToken(response.Token);
+        SetAccessToken(response.Token);
         return response;
     }
 
@@ -53,7 +53,7 @@ public sealed class ApiClient
 
     public Task<MessageDto[]> GetMessagesAsync(string username, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(username, nameof(username));
+        ArgumentException.ThrowIfNullOrWhiteSpace(username, nameof(username));
         return SendForBodyAsync<MessageDto[]>(
             HttpMethod.Get, ApiRoutes.Convo(username), null, true, cancellationToken);
     }
@@ -75,10 +75,10 @@ public sealed class ApiClient
     public Task DeleteMessageAsync(Guid messageId, CancellationToken cancellationToken = default) =>
         SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.Message(messageId), null, true, cancellationToken);
 
-    private void setAccessToken(string token)
+    private void SetAccessToken(string token)
     {
         if (string.IsNullOrWhiteSpace(token))
-            throw new ArgumentException("invalid_auth_token", "Token cannot be null or whitespace.");
+            throw new ApiException("invalid_auth_token", "The server returned an empty access token.");
 
         Volatile.Write(ref _accessToken, token);
     }
@@ -91,32 +91,49 @@ public sealed class ApiClient
         CancellationToken cancellationToken)
     {
         var request = CreateRequest(method, route, body, requiresAuthentication);
-        var response = await SendHttpAsync(request, cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
-            throw await CreateApiExceptionAsync(response, cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NoContent)
-        {
-            throw new ApiException(
-                "empty_response",
-                "The server returned no response body.",
-                response.StatusCode);
-        }
 
         try
         {
-            return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken) ?? throw new ApiException(
-                "empty_response",
-                "The server returned an empty response body.",
-                response.StatusCode);
+            var response = await SendHttpAsync(request, cancellationToken);
+
+            try
+            {
+
+                if (!response.IsSuccessStatusCode)
+                    throw await CreateApiExceptionAsync(response, cancellationToken);
+                if (response.StatusCode == HttpStatusCode.NoContent)
+                {
+                    throw new ApiException(
+                        "empty_response",
+                        "The server returned no response body.",
+                        response.StatusCode);
+                }
+
+                try
+                {
+                    return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken)
+                        ?? throw new ApiException(
+                            "empty_response",
+                            "The server returned an empty response body.",
+                            response.StatusCode);
+                }
+                catch (JsonException exception)
+                {
+                    throw new ApiException(
+                        "invalid_response",
+                        "The server returned an invalid response body.",
+                        response.StatusCode,
+                        exception);
+                }
+            }
+            finally
+            {
+                response.Dispose();
+            }
         }
-        catch (JsonException exception)
+        finally
         {
-            throw new ApiException(
-                "invalid_response",
-                "The server returned an invalid response body.",
-                response.StatusCode,
-                exception);
+            request.Dispose();
         }
     }
 
@@ -135,11 +152,13 @@ public sealed class ApiClient
 
     private HttpRequestMessage CreateRequest(HttpMethod method, string route, object? body, bool requiresAuthentication)
     {
+        var token = requiresAuthentication ? GetRequiredToken() : null;
         var request = new HttpRequestMessage(method, route);
         if (body is not null)
             request.Content = JsonContent.Create(body, options: JsonOptions);
-        if (requiresAuthentication)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", GetRequiredToken());
+        if (token is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
         return request;
     }
 
