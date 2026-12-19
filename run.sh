@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
-unset UCHAT_PORT
 
-HOST="${1:-127.0.0.1}"
-PORT="${2:-5000}"
+# Extract host/port from UCHAT_SERVER so readiness check and client use the same target
+ENV_HOST=""
+ENV_PORT=""
+if [[ -n "${UCHAT_SERVER:-}" ]]; then
+    SERVER_ADDR="${UCHAT_SERVER#*://}"
+    SERVER_ADDR="${SERVER_ADDR%%/*}"
+    if [[ "$SERVER_ADDR" == *:* ]]; then
+        ENV_HOST="${SERVER_ADDR%:*}"
+        ENV_PORT="${SERVER_ADDR##*:}"
+    else
+        ENV_HOST="$SERVER_ADDR"
+    fi
+    if [[ "$ENV_HOST" == "0.0.0.0" || "$ENV_HOST" == "*" ]]; then
+        ENV_HOST="127.0.0.1"
+    fi
+fi
+
+HOST="${1:-${ENV_HOST:-127.0.0.1}}"
+PORT="${2:-${UCHAT_PORT:-${ENV_PORT:-5000}}}"
 
 SERVER_PID=""
 cleanup() {
