@@ -72,14 +72,14 @@ namespace UChat.Data
                 return false;
 
             db.Users.Add(new UserData
-                {
-                    Id = account.Id,
-                    Username = account.Username,
-                    PasswordHash = account.Password.Hash,
-                    PasswordSalt = account.Password.Salt,
-                    Email = email,
-                    CreatedAt = account.CreatedAt
-                });
+            {
+                Id = account.Id,
+                Username = account.Username,
+                PasswordHash = account.Password.Hash,
+                PasswordSalt = account.Password.Salt,
+                Email = email,
+                CreatedAt = account.CreatedAt
+            });
 
             try
             {

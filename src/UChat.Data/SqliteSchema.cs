@@ -28,7 +28,7 @@ internal class AppDbContext : DbContext
         }
     }
     public static string DatabasePath => Path.Combine(DatabaseDirectory, "uchat.db");
-    
+
 
     private static string? FindRepositoryRoot()
     {
