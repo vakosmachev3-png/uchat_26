@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
 # Extract host/port from UCHAT_SERVER so readiness check and client use the same target
 ENV_HOST=""
 ENV_PORT=""
@@ -38,10 +41,17 @@ echo "Starting server on port $PORT..."
 dotnet run --no-build --no-launch-profile --project src/UChat.Server -- "$PORT" &
 SERVER_PID=$!
 
-# Wait until server is listening before opening the GUI client
+# Wait until server is listening before opening the GUI client(up to 30 sec)
+MAX_ATTEMPTS=150
+ATTEMPT=0
 until (echo > "/dev/tcp/$HOST/$PORT") 2>/dev/null; do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         echo "Server exited unexpectedly." >&2
+        exit 1
+    fi
+    ATTEMPT=$((ATTEMPT + 1))
+    if (( ATTEMPT >= MAX_ATTEMPTS )); then
+        echo "Timed out waiting for server on $HOST:$PORT." >&2
         exit 1
     fi
     sleep 0.2

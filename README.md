@@ -33,8 +33,10 @@ uchat/
 │   └── UChat.Server/          # ASP.NET Core host (outputs uchat_server)
 ├── tests/
 │   └── UChat.Tests/           # xUnit v3 + headless UI & server launch tests
+├── client.sh                  # Builds and starts the Avalonia desktop client
 ├── run-with-tests.sh          # Runs test suite, then starts server & client
 ├── run.sh                     # Builds solution, starts server & client
+├── server.sh                  # Builds and starts the ASP.NET Core server daemon
 └── uchat.slnx                 # Solution file
 ```
 
@@ -61,11 +63,14 @@ uchat/
 | `UCHAT_SERVER` | Server URL/address used by the client and scripts | `http://127.0.0.1:5000` |
 | `UCHAT_DATA` | Directory/path for the SQLite database file | `data/uchat.db` |
 
+* **Port priority:** CLI argument → `UCHAT_PORT` → port from `UCHAT_SERVER` → `5000`.
+* **SQLite location:** Defaults to `data/uchat.db` in the repo root. If `UCHAT_DATA` points to a directory, the DB is stored at `<UCHAT_DATA>/uchat.db`; if it ends in `.db`/`.sqlite`/`.sqlite3`, that exact file path is used.
+
 ### Local Commands
 
 ```bash
 # First-time script permissions
-chmod +x run.sh run-with-tests.sh
+chmod +x run.sh run-with-tests.sh server.sh client.sh
 
 # Build and run server + client (defaults: 127.0.0.1 5000)
 ./run.sh
@@ -73,6 +78,20 @@ chmod +x run.sh run-with-tests.sh
 
 # Run tests before launching
 ./run-with-tests.sh
+
+# Run server as a background daemon (prints PID; requires port or UCHAT_PORT/UCHAT_SERVER)
+./server.sh 8100
+./server.sh --foreground 8100
+
+# Override SQLite database path and server address
+UCHAT_DATA=/tmp/uchat-qa/test.db UCHAT_SERVER=http://127.0.0.1:6001 ./run.sh
+
+# Verify running server daemon process and stop it (Linux/macOS)
+ps aux | grep <PID>
+kill <PID>
+
+# Run client separately (useful for connecting to a running server or multi-user testing)
+./client.sh 127.0.0.1 8100
 
 # Launch a second client instance for multi-user testing
 dotnet run --no-build --project src/UChat.App -- 127.0.0.1 5000
