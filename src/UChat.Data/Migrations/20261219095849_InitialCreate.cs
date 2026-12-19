@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace UChat.Data.Migrations
 {
     /// <inheritdoc />
-    public partial class EditDeleteMessage : Migration
+    public partial class InitialCreate : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -16,15 +16,17 @@ namespace UChat.Data.Migrations
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "TEXT", nullable: false),
-                    Username = table.Column<string>(type: "TEXT", nullable: false),
+                    Username = table.Column<string>(type: "TEXT", maxLength: 32, nullable: false, collation: "NOCASE"),
                     PasswordHash = table.Column<string>(type: "TEXT", nullable: false),
                     PasswordSalt = table.Column<string>(type: "TEXT", nullable: false),
-                    Email = table.Column<string>(type: "TEXT", nullable: false),
+                    Email = table.Column<string>(type: "TEXT", maxLength: 254, nullable: false, collation: "NOCASE"),
                     CreatedAt = table.Column<long>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Users", x => x.Id);
+                    table.CheckConstraint("CK_Users_Email_Format", "Email = '' OR (length(Email) <= 254 AND Email LIKE '_%@_%._%' AND Email NOT LIKE '%@%@%' AND Email NOT GLOB '*[^!-~]*')");
+                    table.CheckConstraint("CK_Users_Usernames_Format", "length(Username) >= 3 AND length(Username) <= 32 AND Username NOT GLOB '*[^A-Za-z0-9_.-]*'");
                 });
 
             migrationBuilder.CreateTable(
@@ -74,7 +76,9 @@ namespace UChat.Data.Migrations
             migrationBuilder.CreateIndex(
                 name: "IX_Users_Email",
                 table: "Users",
-                column: "Email");
+                column: "Email",
+                unique: true,
+                filter: "\"Email\" <> ''");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Users_Username",

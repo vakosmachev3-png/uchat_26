@@ -11,8 +11,8 @@ using UChat.Data;
 namespace UChat.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261218174713_EditDeleteMessage")]
-    partial class EditDeleteMessage
+    [Migration("20261219095849_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -67,7 +67,9 @@ namespace UChat.Data.Migrations
 
                     b.Property<string>("Email")
                         .IsRequired()
-                        .HasColumnType("TEXT");
+                        .HasMaxLength(254)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
 
                     b.Property<string>("PasswordHash")
                         .IsRequired()
@@ -79,16 +81,25 @@ namespace UChat.Data.Migrations
 
                     b.Property<string>("Username")
                         .IsRequired()
-                        .HasColumnType("TEXT");
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Email");
+                    b.HasIndex("Email")
+                        .IsUnique()
+                        .HasFilter("\"Email\" <> ''");
 
                     b.HasIndex("Username")
                         .IsUnique();
 
-                    b.ToTable("Users");
+                    b.ToTable("Users", t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_Email_Format", "Email = '' OR (length(Email) <= 254 AND Email LIKE '_%@_%._%' AND Email NOT LIKE '%@%@%' AND Email NOT GLOB '*[^!-~]*')");
+
+                            t.HasCheckConstraint("CK_Users_Usernames_Format", "length(Username) >= 3 AND length(Username) <= 32 AND Username NOT GLOB '*[^A-Za-z0-9_.-]*'");
+                        });
                 });
 
             modelBuilder.Entity("UChat.Data.MessageData", b =>

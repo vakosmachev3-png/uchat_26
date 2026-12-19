@@ -1,9 +1,10 @@
-using System.ComponentModel.DataAnnotations;
-using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using System.ComponentModel.DataAnnotations;
+using System.Data.Common;
+using System.IO;
 
 namespace UChat.Data;
 
@@ -15,7 +16,7 @@ internal class AppDbContext : DbContext
     public virtual DbSet<UserData> Users { get; set; }
     public virtual DbSet<MessageData> Messages { get; set; }
 
-    public static string DatabasePath
+    public static string DatabaseDirectory
     {
         get
         {
@@ -23,11 +24,11 @@ internal class AppDbContext : DbContext
             if (!string.IsNullOrWhiteSpace(fromEnv))
                 return fromEnv;
 
-            // No solution file found (e.g. a published build): use ./data next to the working directory.
-            string baseDir = RepositoryRoot ?? Directory.GetCurrentDirectory();
-            return Path.Combine(baseDir, "data", "uchat.db");
+            return Path.Combine(RepositoryRoot ?? Directory.GetCurrentDirectory(), "data");
         }
     }
+    public static string DatabasePath => Path.Combine(DatabaseDirectory, "uchat.db");
+    
 
     private static string? FindRepositoryRoot()
     {
@@ -44,16 +45,14 @@ internal class AppDbContext : DbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        string path = DatabasePath;
-
+        string directory = DatabaseDirectory;
         // Create the target directory if it is missing.
-        string? folder = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(folder))
-        {
-            Directory.CreateDirectory(folder);
-        }
+        Directory.CreateDirectory(directory);   // does nothing if it already exists
 
-        string connectionString = new SqliteConnectionStringBuilder { DataSource = path }.ToString();
+        string connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "uchat.db")
+        }.ToString();
 
         optionsBuilder
             .UseSqlite(connectionString)
@@ -74,12 +73,31 @@ internal class AppDbContext : DbContext
         {
             e.HasKey(u => u.Id);
             e.HasIndex(u => u.Username).IsUnique();
-            e.HasIndex(u => u.Email);
-            e.Property(u => u.Username).IsRequired();
+            e.HasIndex(u => u.Email).IsUnique().HasFilter("\"Email\" <> ''");
+            e.Property(u => u.Username)
+                .IsRequired()
+                .HasMaxLength(32)
+                .UseCollation("NOCASE");
             e.Property(u => u.PasswordHash).IsRequired();
             e.Property(u => u.PasswordSalt).IsRequired();
-            e.Property(u => u.Email).IsRequired();
+            e.Property(u => u.Email)
+                .IsRequired()
+                .HasMaxLength(254)
+                .UseCollation("NOCASE");
             e.Property(u => u.CreatedAt).IsRequired();
+            e.ToTable(t =>
+            {
+                // SQLite ignores HasMaxLength, so the length is checked here.
+                t.HasCheckConstraint("CK_Users_Usernames_Format",
+                    "length(Username) >= 3 AND length(Username) <= 32 " +
+                    "AND Username NOT GLOB '*[^A-Za-z0-9_.-]*'");
+
+                // Empty means "no email". Otherwise: x@y.z, exactly one '@', printable ASCII without spaces.
+                t.HasCheckConstraint("CK_Users_Email_Format",
+                    "Email = '' OR (length(Email) <= 254 " +
+                    "AND Email LIKE '_%@_%._%' AND Email NOT LIKE '%@%@%' " +
+                    "AND Email NOT GLOB '*[^!-~]*')");
+            });
         });
 
         modelBuilder.Entity<MessageData>(e =>
