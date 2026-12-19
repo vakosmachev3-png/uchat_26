@@ -1,10 +1,9 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
-using UChat.Server.Routing;
-using UChat.Server.Contracts;
-using UChat.Security;
-using System.Text;
-using UChat.Protocol.Routing;
+using UChat.Data;
 using UChat.Protocol.Contracts;
+using UChat.Protocol.Routing;
+using UChat.Security;
 
 namespace UChat.Server.Auth;
 
@@ -14,23 +13,24 @@ public sealed class SessionAuthMiddleware(RequestDelegate next)
 
     private static readonly string RegisterPath = ApiRoutes.Register;
     private static readonly string LoginPath = ApiRoutes.Login;
-    private static readonly string ChathubPath = ApiRoutes.ChatHub;
+    private static readonly string ChatHubPath = ApiRoutes.ChatHub;
 
     public async Task InvokeAsync(
         HttpContext context,
         ISessionService sessions,
-        CurrentUserContext currentUser)
+        CurrentUserContext currentUser,
+        IUserRepository users)
     {
         var path = context.Request.Path;
 
         if (path.Equals(RegisterPath, StringComparison.OrdinalIgnoreCase) ||
-        path.Equals(LoginPath, StringComparison.OrdinalIgnoreCase))
+            path.Equals(LoginPath, StringComparison.OrdinalIgnoreCase))
         {
             await next(context);
             return;
         }
 
-        var isHub = path.StartsWithSegments(ChathubPath, StringComparison.OrdinalIgnoreCase);
+        var isHub = path.StartsWithSegments(ChatHubPath, StringComparison.OrdinalIgnoreCase);
         var isProtectedApi = path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
 
         if (!isHub && !isProtectedApi)
@@ -44,13 +44,31 @@ public sealed class SessionAuthMiddleware(RequestDelegate next)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsJsonAsync(
-                new ErrorResponse("unauthorized", "A valid Bearer token is required"),
+                new ErrorResponse("unauthorized", "A valid Bearer token is required."),
                 context.RequestAborted);
             return;
         }
 
         currentUser.UserId = userId;
         context.Items[SessionTokenItemKey] = token;
+
+        if (isHub)
+        {
+            var account = await users.FindAccountByIdAsync(userId, context.RequestAborted);
+            if (account is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(
+                    new ErrorResponse("unauthorized", "A valid Bearer token is required."),
+                    context.RequestAborted);
+                return;
+            }
+
+            var identity = new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, account.Username)],
+                authenticationType: "UChatSession");
+            context.User = new ClaimsPrincipal(identity);
+        }
 
         await next(context);
     }

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using UChat.Data;
 using UChat.Security;
 using UChat.Server.Auth;
+using UChat.Server.Realtime;
 using UChat.Server.Routing;
 
 namespace UChat.Tests.Server;
@@ -34,7 +35,6 @@ public class UChatServerFactory : WebApplicationFactory<Program>
 
     public override async ValueTask DisposeAsync()
     {
-
         await base.DisposeAsync();
         SqliteConnection.ClearAllPools();
 
@@ -78,7 +78,7 @@ public class ServerLaunchTests(UChatServerFactory factory) : IClassFixture<UChat
     }
 
     [Fact]
-    public void ServiceProvider_Resolves_Security_As_Singleton_And_CurrentUser_As_Scoped()
+    public void ServiceProvider_Resolves_Security_And_Notifier_As_Singletons_And_CurrentUser_As_Scoped()
     {
         using var scope1 = factory.Services.CreateScope();
         using var scope2 = factory.Services.CreateScope();
@@ -89,6 +89,11 @@ public class ServerLaunchTests(UChatServerFactory factory) : IClassFixture<UChat
         Assert.Same(
             scope1.ServiceProvider.GetRequiredService<ISessionService>(),
             scope2.ServiceProvider.GetRequiredService<ISessionService>());
+
+        var notifier1 = scope1.ServiceProvider.GetRequiredService<IMessageNotifier>();
+        var notifier2 = scope2.ServiceProvider.GetRequiredService<IMessageNotifier>();
+        Assert.IsType<SignalRMessageNotifier>(notifier1);
+        Assert.Same(notifier1, notifier2);
 
         var ctx1 = scope1.ServiceProvider.GetRequiredService<CurrentUserContext>();
         var user1 = scope1.ServiceProvider.GetRequiredService<ICurrentUser>();

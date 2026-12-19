@@ -1,6 +1,8 @@
 using UChat.Server.Auth;
 using UChat.Server.Extensions;
 using UChat.Server.Routing;
+using UChat.Protocol.Routing;
+using UChat.Server.Realtime;
 using UChat.Data;
 
 var portArg = Environment.GetEnvironmentVariable("UCHAT_PORT")
@@ -35,6 +37,7 @@ app.UseMiddleware<SessionAuthMiddleware>();
 
 app.MapHealthChecks(Endpoints.Health);
 app.MapControllers();
+app.MapHub<ChatHub>(ApiRoutes.ChatHub);
 
 app.Run();
 
