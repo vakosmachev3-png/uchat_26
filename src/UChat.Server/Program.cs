@@ -1,3 +1,4 @@
+using UChat.Server.Auth;
 using UChat.Server.Extensions;
 using UChat.Server.Routing;
 
@@ -26,6 +27,8 @@ app.Urls.Clear();
 app.Urls.Add($"http://0.0.0.0:{port}");
 
 Console.WriteLine($"uchat_server started (PID: {Environment.ProcessId}) on port {port}");
+
+app.UseMiddleware<SessionAuthMiddleware>();
 
 app.MapHealthChecks(Endpoints.Health);
 app.MapControllers();
