@@ -22,18 +22,24 @@ the project defines how the Avalonia app and the server exchange data
 - `RegisterRequest` contains `Username` and `Password`;
 - `LoginRequest` contains `Username` and `Password`;
 - `AuthResponse` contains the access token and username;
-- `UserDto` contains the username shown in the user list;
+- `UserDto` contains the username and optional display name and email shown in the user list;
+- `UserProfileDto` contains the username, optional display name, email, bio, avatar color, and avatar image;
+- `UpdateProfileRequest` contains the profile fields that can be changed;
+- `PinnedUsersResponse` contains the usernames pinned by the current account;
+- `UpdatePinnedUsersRequest` contains the usernames to pin for the current account;
 - `SendMessageRequest` contains the recipient username and message text;
-- `MessageDto` contains the message id, sender, recipient, text, and timestamps;
+- `MessageDto` contains the message id, sender, recipient, text, sent time, and optional edited time;
 - `EditMessageRequest` contains the new message text;
 - `MessageDeletedEvent` contains the id of a deleted message;
 - `ErrorResponse` contains an error code and message.
 
-IDs use `Guid`. message times use `DateTimeOffset`.
+email is optional. login and registration use the username and password.
+
+IDs use `Guid`. message times use `DateTimeOffset`. avatar image data is sent as a byte array and serialized as base64 in JSON.
 
 ## HTTP client
 
-`ApiClient` provides methods for registration, login, logout, loading users and conversation history, and sending, editing, and deleting messages.
+`ApiClient` provides methods for registration, login, logout, loading users and profiles, updating the signed-in user's profile, loading pinned users, and sending, editing, and deleting messages.
 
 after successful registration or login, `ApiClient` stores the access token and adds it to protected requests. after successful logout, it clears the token.
 
@@ -47,16 +53,30 @@ failed requests are returned as `ApiException`. the exception contains an error 
 - `POST /api/auth/login` signs in with a username and password;
 - `POST /api/auth/logout` ends the current session;
 - `GET /api/users` loads the user list;
+- `GET /api/users/{username}/profile` loads a user's profile;
+- `PUT /api/users/me/profile` updates the signed-in user's profile;
+- `GET /api/users/me/pinned` loads the signed-in user's pinned people;
+- `PUT /api/users/me/pinned` saves the signed-in user's pinned people;
 - `GET /api/messages?withUsername={username}` loads a conversation;
 - `POST /api/messages` sends a message;
 - `PATCH /api/messages/{id}` edits a message;
 - `DELETE /api/messages/{id}` deletes a message.
 
-protected routes require a Bearer token. the protocol client uses `/api/messages?withUsername={username}` for conversation history.
+protected routes require a Bearer token. profile and pinned routes use the signed-in account from this token.
 
-the database stores user ids as `Guid`, while `MessageDto` contains usernames. the server maps between them.
+the user list can include an email so the app can search users by username, display name, or email. email is optional.
+
+the profile route returns the same profile fields for the signed-in user and other users. the app allows editing only when the profile belongs to the signed-in user.
+
+the database stores user ids as `Guid`, while message DTOs contain usernames. the server maps between them.
 
 edit and delete calls are defined in protocol. their full behavior also depends on support in the server and database.
+
+## pinned users
+
+the app saves pinned usernames separately for each account.
+
+the app can keep pins in local storage when the server route is unavailable. this local copy is only available on the current device. the server routes are needed to sync pins between devices.
 
 ## SignalR
 

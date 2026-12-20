@@ -51,6 +51,30 @@ public sealed class ApiClient
     public Task<UserDto[]> GetUsersAsync(CancellationToken cancellationToken = default) =>
         SendForBodyAsync<UserDto[]>(HttpMethod.Get, ApiRoutes.Users, null, true, cancellationToken);
 
+    public Task<UserProfileDto> GetUserProfileAsync(string username, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(username, nameof(username));
+        return SendForBodyAsync<UserProfileDto>(
+            HttpMethod.Get, ApiRoutes.UserProfile(username), null, true, cancellationToken);
+    }
+
+    public Task<UserProfileDto> UpdateMyProfileAsync(UpdateProfileRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+        return SendForBodyAsync<UserProfileDto>(
+            HttpMethod.Put, ApiRoutes.MyProfile, request, true, cancellationToken);
+    }
+
+    public Task<PinnedUsersResponse> GetPinnedUsersAsync(CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<PinnedUsersResponse>(HttpMethod.Get, ApiRoutes.MyPinnedUsers, null, true, cancellationToken);
+
+    public Task<PinnedUsersResponse> UpdatePinnedUsersAsync(UpdatePinnedUsersRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+        return SendForBodyAsync<PinnedUsersResponse>(
+            HttpMethod.Put, ApiRoutes.MyPinnedUsers, request, true, cancellationToken);
+    }
+
     public Task<MessageDto[]> GetMessagesAsync(string username, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(username, nameof(username));
