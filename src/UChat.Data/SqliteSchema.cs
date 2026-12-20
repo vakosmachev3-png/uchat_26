@@ -15,6 +15,7 @@ internal class AppDbContext : DbContext
 
     public virtual DbSet<UserData> Users { get; set; }
     public virtual DbSet<MessageData> Messages { get; set; }
+    public virtual DbSet<MessageReactionData> MessageReactions { get; set; }
 
     public static string DatabaseDirectory
     {
@@ -74,6 +75,7 @@ internal class AppDbContext : DbContext
             e.HasKey(u => u.Id);
             e.HasIndex(u => u.Username).IsUnique();
             e.HasIndex(u => u.Email).IsUnique().HasFilter("\"Email\" <> ''");
+
             e.Property(u => u.Username)
                 .IsRequired()
                 .HasMaxLength(32)
@@ -84,7 +86,14 @@ internal class AppDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(254)
                 .UseCollation("NOCASE");
+            e.Property(u => u.DisplayName)
+                .HasMaxLength(64);
+            e.Property(u => u.Bio)
+                .HasMaxLength(256);
             e.Property(u => u.CreatedAt).IsRequired();
+            e.Property(u => u.AvatarColor);
+            e.Property(u => u.AvatarData);
+
             e.ToTable(t =>
             {
                 // SQLite ignores HasMaxLength, so the length is checked here.
@@ -103,7 +112,7 @@ internal class AppDbContext : DbContext
         modelBuilder.Entity<MessageData>(e =>
         {
             e.HasKey(m => m.Id);
-            e.Property(m => m.Content).IsRequired();
+            e.Property(m => m.Content);
             e.Property(m => m.SentAt).IsRequired();
 
             e.HasOne(m => m.Sender)
@@ -121,6 +130,40 @@ internal class AppDbContext : DbContext
             e.HasIndex(m => m.SenderId);
             e.HasIndex(m => m.RecipientId);
             e.HasIndex(m => m.SentAt);
+            e.HasIndex(m => m.AttachmentUrl).IsUnique();
+
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_Messages_Message_Content",
+                    "(Content IS NOT NULL AND length(trim(Content)) > 0) OR AttachmentUrl IS NOT NULL");
+                t.HasCheckConstraint("CK_Messages_Message_Attachment",
+                    "(AttachmentUrl IS NULL AND AttachmentName IS NULL AND AttachmentContentType IS NULL AND AttachmentSizeBytes IS NULL) " +
+                    "OR " +
+                    "(AttachmentUrl IS NOT NULL AND AttachmentName IS NOT NULL AND AttachmentContentType IS NOT NULL AND AttachmentSizeBytes > 0)");
+
+            });
+        });
+        modelBuilder.Entity<MessageReactionData>(e =>
+        {
+            e.HasKey(r => new { r.MessageId, r.UserId, r.Emoji });
+
+            e.Property(r => r.Emoji)
+                .IsRequired()
+                .HasMaxLength(16);
+
+            e.HasOne(r => r.Message)
+                .WithMany()
+                .HasForeignKey(r => r.MessageId)
+                .IsRequired()
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasOne(r => r.User)
+                .WithMany()
+                .HasForeignKey(r => r.UserId)
+                .IsRequired()
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasIndex(r => r.UserId);
         });
     }
 }
@@ -132,8 +175,12 @@ internal class UserData
     public string PasswordHash { get; set; } = string.Empty;
     public string PasswordSalt { get; set; } = string.Empty;
     [EmailAddress]
-    public string Email { get; set; } = string.Empty;
+    public string? Email { get; set; } = string.Empty;
+    public string? DisplayName { get; set; } = null;
+    public string? Bio { get; set; } = null;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public string? AvatarColor { get; set; } = null;
+    public byte[]? AvatarData { get; set; } = null;
 
     public UserData() { }
 }
@@ -145,13 +192,28 @@ internal class MessageData
     public UserData? Sender { get; set; }
     public Guid RecipientId { get; set; }
     public UserData? Recipient { get; set; }
-    public string Content { get; set; } = string.Empty;
+    public string? Content { get; set; }
     public DateTimeOffset SentAt { get; set; } = DateTimeOffset.UtcNow;
-
     public bool IsEdited { get; set; } = false;
     public DateTimeOffset? EditedAt { get; set; } = null;
+    public string? AttachmentUrl { get; set; } = null;
+    public string? AttachmentName { get; set; } = null;
+    public string? AttachmentContentType { get; set; } = null;
+    public long? AttachmentSizeBytes { get; set; } = null;
 
     public MessageData() { }
+}
+
+internal class MessageReactionData
+{
+    public Guid MessageId { get; set; }
+    public MessageData? Message { get; set; }
+    public Guid UserId { get; set; }
+    public UserData? User { get; set; }
+    public string Emoji { get; set; } = string.Empty;
+
+    public MessageReactionData() { }
+
 }
 
 internal sealed class DateTimeOffsetToUtcTicksConverter : ValueConverter<DateTimeOffset, long>

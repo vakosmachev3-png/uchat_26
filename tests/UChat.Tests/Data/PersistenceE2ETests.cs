@@ -1,0 +1,255 @@
+using System.Net;
+using System.Text;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using UChat.Data;
+using UChat.Protocol.Client;
+using UChat.Protocol.Contracts;
+using Xunit;
+
+namespace UChat.Tests.Data;
+
+[Collection(DatabaseCollection.Name)]
+public sealed class PersistenceE2ETests : IAsyncLifetime
+{
+    private const string Password = "e2e-test-password";
+    private const string Alice = "e2e_alice";
+    private const string Bob = "e2e_bob";
+    private const string Carol = "e2e_carol";
+
+    private AttachmentStorage _storage = null!;
+    private TempDbScope _scope = null!;
+    private E2eServer _server = null!;
+
+    private IUserRepository Users => _server.Services.GetRequiredService<IUserRepository>();
+    private IMessageRepository Messages => _server.Services.GetRequiredService<IMessageRepository>();
+
+    public ValueTask InitializeAsync()
+    {
+        _scope = TempDbScope.CreateUninitialized("uchat_e2e_");
+        _storage = new AttachmentStorage();
+        _server = new E2eServer();
+        return ValueTask.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _server.DisposeAsync();
+        await _scope.DisposeAsync();
+    }
+
+    private async Task RestartServerAsync()
+    {
+        await _server.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+        _server = new E2eServer();
+    }
+
+    private async Task<ApiClient> RegisterAsync(string username, CancellationToken ct)
+    {
+        var client = _server.CreateApiClient();
+        await client.RegisterAsync(new RegisterRequest(username, Password), ct);
+        return client;
+    }
+
+    private async Task<ApiClient> LoginAsync(string username, CancellationToken ct)
+    {
+        var client = _server.CreateApiClient();
+        await client.LoginAsync(new LoginRequest(username, Password), ct);
+        return client;
+    }
+
+    private async Task<StoredAccount> GetAccountAsync(string username, CancellationToken ct)
+    {
+        var account = await Users.FindAccountByNameAsync(username, ct);
+        Assert.NotNull(account);
+        return account;
+    }
+
+    private async Task<IReadOnlyList<StoredReaction>> GetReactionsAsync(Guid messageId, CancellationToken ct)
+    {
+        var message = await Messages.GetMessageAsync(messageId, ct);
+        Assert.NotNull(message);
+        Assert.NotNull(message.Reactions);
+        return message.Reactions;
+    }
+
+    private async Task<ChatMessage> SendFileAsync(byte[] content, string fileName, string contentType, CancellationToken ct, string? text = "see file")
+    {
+        var alice = await GetAccountAsync(Alice, ct);
+        var bob = await GetAccountAsync(Bob, ct);
+        var saved = await _storage.SaveAsync(new MemoryStream(content), fileName, contentType, ct);
+        var message = await Messages.AddMessageAsync(alice.Id, bob.Id, text, saved, ct);
+        Assert.NotNull(message);
+        return message;
+    }
+
+    private static byte[] CreateContent(bool binary) => binary
+        ? Enumerable.Range(0, 300_000).Select(i => (byte)(i % 256)).ToArray()
+        : Encoding.UTF8.GetBytes("Привіт, світе! 🚀\r\nsecond line\n");
+
+    [Fact]
+    public async Task Avatar_SurvivesRestartAndStaysRemovedAfterRemoval()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        byte[] avatar = CreateContent(binary: true);
+        await RegisterAsync(Alice, ct);
+        await RegisterAsync(Bob, ct);
+        var alice = await GetAccountAsync(Alice, ct);
+        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, "Saved bio", "#336699", avatar, ct));
+
+        await RestartServerAsync();
+
+        var withAvatar = await GetAccountAsync(Alice, ct);
+        Assert.Equal("#336699", withAvatar.AvatarColor);
+        Assert.Equal(avatar, withAvatar.AvatarData);
+        Assert.Equal("Saved bio", withAvatar.Bio);
+        var bob = await GetAccountAsync(Bob, ct);
+        Assert.Null(bob.AvatarColor);
+        Assert.Null(bob.AvatarData);
+        Assert.Null(bob.Bio);
+
+        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, null, null, ct));
+        await RestartServerAsync();
+
+        var withoutAvatar = await GetAccountAsync(Alice, ct);
+        Assert.Null(withoutAvatar.AvatarColor);
+        Assert.Null(withoutAvatar.AvatarData);
+        Assert.Null(withoutAvatar.Bio);
+        Assert.Equal("Alice", withoutAvatar.DisplayName);
+        await LoginAsync(Alice, ct);
+    }
+
+    [Fact]
+    public async Task Reactions_TogglesSurviveRestart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var aliceClient = await RegisterAsync(Alice, ct);
+        await RegisterAsync(Bob, ct);
+        var alice = await GetAccountAsync(Alice, ct);
+        var bob = await GetAccountAsync(Bob, ct);
+        var sent = await aliceClient.SendMessageAsync(new SendMessageRequest(Bob, "react to this"), ct);
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, alice.Id, "👍", ct));
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, bob.Id, "👍", ct));
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, bob.Id, "🔥", ct));
+
+        await RestartServerAsync();
+
+        var added = await GetReactionsAsync(sent.Id, ct);
+        Assert.Equal(2, added.Count);
+        var thumbs = Assert.Single(added, r => r.Emoji == "👍");
+        Assert.Equal(2, thumbs.Count);
+        Assert.Equal([Alice, Bob], thumbs.Usernames);
+        Assert.Equal([Bob], Assert.Single(added, r => r.Emoji == "🔥").Usernames);
+
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, bob.Id, "👍", ct));
+        await RestartServerAsync();
+
+        var afterRemoval = await GetReactionsAsync(sent.Id, ct);
+        Assert.Equal(2, afterRemoval.Count);
+        Assert.Equal([Alice], Assert.Single(afterRemoval, r => r.Emoji == "👍").Usernames);
+        Assert.Equal([Bob], Assert.Single(afterRemoval, r => r.Emoji == "🔥").Usernames);
+    }
+
+    [Fact]
+    public async Task Reactions_AreRemovedWhenMessageIsDeletedOverHttp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var aliceClient = await RegisterAsync(Alice, ct);
+        await RegisterAsync(Bob, ct);
+        var bob = await GetAccountAsync(Bob, ct);
+        var sent = await aliceClient.SendMessageAsync(new SendMessageRequest(Bob, "delete this"), ct);
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, bob.Id, "👍", ct));
+
+        await aliceClient.DeleteMessageAsync(sent.Id, ct);
+        await RestartServerAsync();
+
+        Assert.Null(await Messages.GetMessageAsync(sent.Id, ct));
+        await using var connection = await _scope.OpenConnectionAsync(cancellationToken: ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM MessageReactions;";
+        Assert.Equal(0, Convert.ToInt32(await command.ExecuteScalarAsync(ct)));
+    }
+
+    [Theory]
+    [InlineData("photo.png", "image/png", true)]
+    [InlineData("нотатки.txt", "text/plain; charset=utf-8", false)]
+    public async Task Attachment_MetadataAndContentSurviveRestart(string fileName, string contentType, bool binary)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        byte[] content = CreateContent(binary);
+        await RegisterAsync(Alice, ct);
+        await RegisterAsync(Bob, ct);
+        await RegisterAsync(Carol, ct);
+        var sent = await SendFileAsync(content, fileName, contentType, ct);
+
+        await RestartServerAsync();
+
+        var alice = await GetAccountAsync(Alice, ct);
+        var bob = await GetAccountAsync(Bob, ct);
+        var carol = await GetAccountAsync(Carol, ct);
+        var stored = Assert.Single(await Messages.GetConversationAsync(alice.Id, bob.Id, ct));
+        Assert.Equal(sent.Id, stored.Id);
+        Assert.NotNull(stored.Attachment);
+        Assert.Equal(fileName, stored.Attachment.FileName);
+        Assert.Equal(contentType, stored.Attachment.ContentType);
+        Assert.Equal(content.Length, stored.Attachment.SizeBytes);
+
+        foreach (Guid userId in new[] { alice.Id, bob.Id })
+        {
+            var download = await _storage.OpenReadAsync(stored.Attachment.Url, userId, ct);
+            Assert.NotNull(download);
+            Assert.Equal(stored.Attachment, download.Attachment);
+            await using var stream = download.Content;
+            using var received = new MemoryStream();
+            await stream.CopyToAsync(received, ct);
+            Assert.Equal(content, received.ToArray());
+        }
+
+        Assert.Null(await _storage.OpenReadAsync(stored.Attachment.Url, carol.Id, ct));
+
+        var bobClient = await LoginAsync(Bob, ct);
+        var overHttp = Assert.Single(await bobClient.GetMessagesAsync(Alice, ct));
+        Assert.Equal(sent.Id, overHttp.Id);
+        Assert.Equal("see file", overHttp.Text);
+    }
+
+    [Fact]
+    public async Task Attachment_WithoutText_HasEmptyTextOverHttp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await RegisterAsync(Alice, ct);
+        await RegisterAsync(Bob, ct);
+        var sent = await SendFileAsync(CreateContent(binary: true), "photo.png", "image/png", ct, text: null);
+
+        await RestartServerAsync();
+
+        var bobClient = await LoginAsync(Bob, ct);
+        var received = Assert.Single(await bobClient.GetMessagesAsync(Alice, ct));
+        Assert.Equal(sent.Id, received.Id);
+        Assert.Equal("", received.Text);
+    }
+
+    [Fact]
+    public async Task Attachment_IsDeletedOnlyWhenSenderDeletesMessageOverHttp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var aliceClient = await RegisterAsync(Alice, ct);
+        var bobClient = await RegisterAsync(Bob, ct);
+        var sent = await SendFileAsync(CreateContent(binary: false), "file.txt", "text/plain", ct);
+
+        var forbidden = await Assert.ThrowsAsync<ApiException>(() => bobClient.DeleteMessageAsync(sent.Id, ct));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Single(Directory.GetFiles(AttachmentStorage.StorageDirectory));
+
+        await aliceClient.DeleteMessageAsync(sent.Id, ct);
+        Assert.Empty(Directory.GetFiles(AttachmentStorage.StorageDirectory));
+
+        await RestartServerAsync();
+
+        var alice = await GetAccountAsync(Alice, ct);
+        Assert.Null(await _storage.OpenReadAsync(sent.Attachment!.Url, alice.Id, ct));
+        aliceClient = await LoginAsync(Alice, ct);
+        Assert.Empty(await aliceClient.GetMessagesAsync(Bob, ct));
+    }
+}
