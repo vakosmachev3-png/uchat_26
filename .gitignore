@@ -15,7 +15,7 @@ bld/
 [Ll]ogs/
 publish/
 artifacts/
-./data/
+/data/
 
 # NuGet & Restore Files
 *.nupkg
