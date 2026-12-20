@@ -16,6 +16,6 @@ internal static class TestData
             Guid.NewGuid(),
             username,
             new PasswordDigest("salt-" + username, "hash-" + username),
-            email ?? RandomEmail(),
-            createdAt ?? DateTimeOffset.UtcNow);
+            createdAt ?? DateTimeOffset.UtcNow,
+            email ?? RandomEmail());
 }
