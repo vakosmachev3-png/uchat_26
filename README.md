@@ -1,8 +1,21 @@
-# UChat — Internal Team Documentation
+# UChat — Simple Messenger
 
-Cross-platform real-time desktop messaging app built with .NET 9, Avalonia UI, ASP.NET Core, and SignalR.
+> A cross-platform desktop messaging application built with .NET 9, Avalonia UI, ASP.NET Core, and SignalR.
 
-## Tech Stack
+## About
+
+### Purpose
+
+Uchat is a lightweight cross-platform messaging application that operates on desktop with modern and cozy stylization. It`s purpose is connecting people, letting them chat and share files with most security.
+
+### Main Features
+
+- **[Group chats]** — [Rooms that can act as a place where several users can send messages to and recieve messages from all the other users.]
+- **[File sending]** — [Lets users attach files to their messages and download sent files.]
+- **[Emoji reactions]** — [Lets users attach emoticons to messages of other users.]
+- **[Pinned Contacts]** — [Let users pin their favorite and most used contacts.]
+
+## Technology Stack
 
 | Layer | Technology | Role |
 | :--- | :--- | :--- |
@@ -13,115 +26,98 @@ Cross-platform real-time desktop messaging app built with .NET 9, Avalonia UI, A
 | **Database** | EF Core + SQLite | Persistent user accounts and message history (`data/uchat.db`) |
 | **Real-Time** | ASP.NET Core SignalR | Bi-directional RPC messaging and live updates |
 | **Testing** | xUnit v3 (`3.2.2`) + Avalonia.Headless | Unit, headless UI, and `WebApplicationFactory` integration tests |
-| **CI/CD** | GitHub Actions | `dotnet format` checks, Release builds, and test runs |
 
-## Repository Structure
+## Project Structure
 
 ```text
 uchat/
-├── .github/workflows/ci.yml   # Format, Release build, and test pipeline
-├── docs/                      # Modular documentation, specs & versioned roadmaps
-│   ├── README.md              # Documentation index & contributor guide
-│   ├── architecture/          # Evergreen module boundaries & Git/Trello standards
-│   ├── specs/                 # Living API, SignalR & database specifications
-│   └── roadmap/               # Versioned milestones (v1-mvp/) & future backlog
 ├── src/
-│   ├── UChat.App/             # Avalonia client (Views, ViewModels, Models)
+│   ├── UChat.App/             # Avalonia desktop client (Views, ViewModels, Models)
 │   ├── UChat.Data/            # EF Core DbContext, Entities, Migrations
-│   ├── UChat.Protocol/        # Shared SignalR contracts, DTOs, UChatApiClient, error codes
-│   ├── UChat.Security/        # Cryptographic helpers & session tokens
-│   └── UChat.Server/          # ASP.NET Core host (outputs uchat_server)
-├── tests/
-│   └── UChat.Tests/           # xUnit v3 + headless UI & server launch tests
-├── run-with-tests.sh          # Runs test suite, then starts server & client
-├── run.sh                     # Builds solution, starts server & client
-└── uchat.slnx                 # Solution file
+│   ├── UChat.Protocol/        # Shared SignalR contracts, DTOs, API client, error codes
+│   ├── UChat.Security/        # Cryptographic helpers and session tokens
+│   └── UChat.Server/          # ASP.NET Core backend
+└── uchat.sln                 # Solution file
 ```
 
-## Documentation & Roadmap
+## Application Components
 
-* **[Internal Engineering Hub](docs/README.md)** — Central index for architecture, specs, and active milestones.
-* **[Architecture & Boundaries](docs/architecture/dependencies.md)** — Project dependency rules, thin endpoints, and MVVM isolation.
-* **[Git & Trello Workflow](docs/architecture/git-workflow.md)** — `development` branching, Conventional Commits, 8-column Trello flow, and Definition of Done.
-* **[Active Milestone: v1.0 MVP](docs/roadmap/v1-mvp/waves.md)** — Wave-based parallel execution plan and Trello cards ([Server](docs/roadmap/v1-mvp/cards/server.md) · [Protocol](docs/roadmap/v1-mvp/cards/protocol.md) · [Database](docs/roadmap/v1-mvp/cards/database.md) · [Security](docs/roadmap/v1-mvp/cards/security.md) · [App](docs/roadmap/v1-mvp/cards/app.md)).
-* **[Post-MVP Backlog](docs/roadmap/backlog.md)** — Planned expansions beyond v1.0 (rooms, message editing, presence, attachments).
+The application is divided into several main parts:
+
+- **UChat.App** — desktop interface and client-side interaction.
+- **UChat.Server** — backend host, endpoints, and server-side logic.
+- **UChat.Protocol** — shared data-transfer objects and communication contracts.
+- **UChat.Data** — database entities and persistence through EF Core and SQLite.
+- **UChat.Security** — cryptographic helpers and session-token handling.
+- **UChat.Tests** — automated tests for the application.
 
 ## Getting Started
 
 ### Prerequisites
 
-* .NET 9 SDK (`9.0.x`)
-* Bash (Linux/macOS, or Git Bash / WSL on Windows)
+- .NET 9 SDK (`9.0.x`)
+- Bash (Linux/macOS, or Git Bash / WSL on Windows)
+
+### Run the Application
+
+Clone the repository:
+
+```bash
+git clone ssh://git@git.green-lms.app:22022/challenge-664/vkosmachov-12766.git
+cd uchat
+```
+
+Make the scripts executable if necessary:
+
+```bash
+dotnet build uchat.sln -c Release -m
+```
+
+Build and start the server:
+
+```bash
+./run.sh 127.0.0.1 8080
+```
+Build and start the user:
+
+```bash
+ps -aux | grep -E {uchat_server_id} - Linux
+Get-Process -Id {uchat_server_id} - Windows Powershell
+```
+
+To use a custom address and port:
+
+```bash
+./run.sh 127.0.0.1 8080
+```
 
 ### Environment Variables
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `UCHAT_PORT` | Port Kestrel binds to for `UChat.Server` | `5000` |
-| `UCHAT_SERVER` | Server URL/address used by the client and scripts | `http://127.0.0.1:5000` |
-| `UCHAT_DATA` | Directory/path for the SQLite database file | `data/uchat.db` |
+| `UCHAT_PORT` | Port used by the server | `5000` |
+| `UCHAT_SERVER` | Server URL used by the client and scripts | `http://127.0.0.1:5000` |
+| `UCHAT_DATA` | SQLite database path | `data/uchat.db` |
 
-### Local Commands
+## Team Contributions
 
-```bash
-# First-time script permissions
-chmod +x run.sh run-with-tests.sh
+The work is divided by the application's main technical components:
 
-# Build and run server + client (defaults: 127.0.0.1 5000)
-./run.sh
-./run.sh 127.0.0.1 8080
+| Area | Responsibility | Related project |
+| :--- | :--- | :--- |
+| **Server** | Backend host, endpoints, and server-side logic | `UChat.Server` |
+| **Protocol** | Shared DTOs, SignalR contracts, API client, and error codes | `UChat.Protocol` |
+| **Database** | Entities, EF Core configuration, migrations, and data persistence | `UChat.Data` |
+| **Security** | Cryptographic helpers and session-token handling | `UChat.Security` |
+| **Application** | Desktop interface, Views, ViewModels, and client-side interaction | `UChat.App` |
+| **Testing** | Unit, UI, and integration tests | `UChat.Tests` |
 
-# Run tests before launching
-./run-with-tests.sh
+### Contributors
 
-# Launch a second client instance for multi-user testing
-dotnet run --no-build --project src/UChat.App -- 127.0.0.1 5000
-
-# Manual CLI commands
-dotnet format uchat.slnx
-dotnet build uchat.slnx -c Release
-dotnet test uchat.slnx
-UCHAT_PORT=5000 dotnet run --no-launch-profile --project src/UChat.Server
-dotnet run --project src/UChat.App -- 127.0.0.1 5000
-```
-
-## Git Workflow & Branching
-
-We use **Git Flow**. `main` and `development` are protected; all changes require a Pull Request. Use lowercase letters, numbers, and hyphens (`-`) only.
-
-| Prefix | Target | Format | Example |
-| :--- | :--- | :--- | :--- |
-| `main` | — | Production releases | `main` |
-| `development` | `main` | Next-release integration branch | `development` |
-| `feat/` | `development` | `feat/<issue-id>-<desc>` | `feat/14-room-history` |
-| `bugfix/` | `development` | `bugfix/<issue-id>-<desc>` | `bugfix/27-reconnect-ui` |
-| `chore/` | `development` | `chore/<desc>` | `chore/ci-commit-lint` |
-| `release/` | `main` & `development` | `release/v<major>.<minor>.<patch>` | `release/v1.0.0` |
-| `hotfix/` | `main` & `development` | `hotfix/<issue-id>-<desc>` | `hotfix/42-port-crash` |
-
-## Commit & PR Naming
-
-Follow **Conventional Commits**:
-
-```text
-<type>(<optional-scope>): <imperative lowercase description>
-```
-
-* **Rules:** Max 72 chars, imperative mood (*"add"*, not *"added"*), lowercase start, no trailing period. Scopes allow `[a-z0-9-]` only (no `+`, `/`, or spaces).
-* **Types:** `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`, `ci`, `build`, `revert`
-* **Scopes:** `app`, `server`, `data`, `protocol`, `security`, `tests`, `ci`, `repo`
-
-**Examples:**
-* Valid: `feat(protocol): add DTOs for message editing`
-* Valid: `fix(server): bind kestrel to cli port argument`
-* Valid: `chore(repo-ci): configure repo layout and build workflow`
-* Invalid: `Fixed login bug` *(missing type, capitalized, past tense)*
-* Invalid: `feat(app+server): add chat` *(`+` breaks linters; use `feat: add chat`)*
-
-## Pull Request Checklist
-
-1. Branch is rebased/updated with `development` (or `main` for hotfixes).
-2. `dotnet format uchat.slnx --verify-no-changes` and `./run-with-tests.sh` pass with zero errors (CI green).
-3. QA has verified the PR branch during the **testing** Trello stage and peer review is approved in **for check**.
-4. All commits and PR title follow Conventional Commits.
-5. No secrets, connection strings, or local DB dumps included.
+| Team member | Contribution |
+| :--- | :--- |
+| `[Bezus Oleksii]` | `[Server creation, asynchronous programming, backend]` |
+| `[Druzhynina Sofiia]` | `[Security, encryption]` |
+| `[Kaba Diana]` | `[Front-end, user functionality, design]` |
+| `[Kosmachov Volodymyr]` | `[Data layer]` |
+| `[Yukhno Kira]` | `[Server-client connection, protocol]` |
