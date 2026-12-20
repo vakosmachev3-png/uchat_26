@@ -76,6 +76,7 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         Assert.False(await Contacts.AddContactAsync(_alice.Id, _alice.Id, ct));
         Assert.False(await Contacts.AddContactAsync(_alice.Id, _bob.Id, ct));
         Assert.False(await Contacts.AddContactAsync(_alice.Id, Guid.NewGuid(), ct));
+        Assert.False(await Contacts.AddContactAsync(Guid.NewGuid(), _bob.Id, ct));
         Assert.Single(await Contacts.GetContactsAsync(_alice.Id, ct));
     }
 
@@ -123,6 +124,7 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         Assert.Empty(await Users.GetPinnedUsersAsync(_alice.Id, ct));
 
         Assert.False(await Users.SetPinnedUsersAsync(Guid.NewGuid(), [_bob.Id], ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Users.SetPinnedUsersAsync(_alice.Id, null!, ct));
     }
 
     [Theory]
@@ -149,6 +151,16 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
 
         Assert.Empty(await Users.SearchUsersAsync("alice", _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task SearchUsers_MatchesUserWithNullDisplayNameAndEmptyEmail()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        var found = Assert.Single(await Users.SearchUsersAsync("car", _alice.Id, ct));
+
+        Assert.Equal(new StoredUser(_carol.Id, "carol", null, "#123456", "/avatars/c.png"), found);
     }
 
     [Fact]
@@ -204,12 +216,34 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
 
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Rooms.CreateRoomAsync(_alice.Id, null!, null, true, ct));
         await Assert.ThrowsAsync<ArgumentException>(() => Rooms.CreateRoomAsync(_alice.Id, " ", null, true, ct));
         await Assert.ThrowsAsync<ArgumentException>(() => Rooms.CreateRoomAsync(_alice.Id, new string('a', 65), null, true, ct));
         await Assert.ThrowsAsync<ArgumentException>(() => Rooms.CreateRoomAsync(_alice.Id, "name", new string('a', 257), true, ct));
         Assert.Null(await Rooms.CreateRoomAsync(Guid.NewGuid(), "no owner", null, true, ct));
         Assert.Null(await Rooms.GetRoomAsync(Guid.NewGuid(), ct));
         Assert.Empty(await Rooms.GetRoomsAsync(_alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task CreateRoom_MaxLengthTrimmedAndDuplicateNames_AreAccepted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string maxName = new('a', SqliteChatRepository.MaxRoomNameLength);
+        string maxDescription = new('d', SqliteChatRepository.MaxRoomDescriptionLength);
+
+        var first = await Rooms.CreateRoomAsync(_alice.Id, $"  {maxName}  ", $"  {maxDescription}  ", true, ct);
+        var second = await Rooms.CreateRoomAsync(_alice.Id, maxName, null, true, ct);
+
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(maxName, first.Name);
+        Assert.Equal(maxDescription, first.Description);
+        var rooms = await Rooms.GetRoomsAsync(_bob.Id, ct);
+        Assert.Equal(
+            new[] { first.Id, second.Id }.OrderBy(TempDbScope.ToSqliteGuid, StringComparer.Ordinal),
+            rooms.Select(r => r.Id));
     }
 
     [Fact]
@@ -247,6 +281,7 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
 
         Assert.True(await Rooms.JoinRoomAsync(open.Id, _bob.Id, ct));
         Assert.False(await Rooms.JoinRoomAsync(open.Id, _bob.Id, ct));
+        Assert.False(await Rooms.JoinRoomAsync(open.Id, Guid.NewGuid(), ct));
         Assert.False(await Rooms.JoinRoomAsync(closed.Id, _bob.Id, ct));
         Assert.False(await Rooms.JoinRoomAsync(Guid.NewGuid(), _bob.Id, ct));
         Assert.False(await Rooms.IsRoomMemberAsync(closed.Id, _bob.Id, ct));
@@ -258,16 +293,17 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         var room = await CreateRoomAsync("closed", false, ct);
 
+        Assert.True(await Rooms.AddRoomMemberAsync(room.Id, _carol.Id, ct));
         Assert.True(await Rooms.AddRoomMemberAsync(room.Id, _bob.Id, ct));
         Assert.False(await Rooms.AddRoomMemberAsync(room.Id, _bob.Id, ct));
         Assert.False(await Rooms.AddRoomMemberAsync(room.Id, Guid.NewGuid(), ct));
         Assert.False(await Rooms.AddRoomMemberAsync(Guid.NewGuid(), _bob.Id, ct));
-        Assert.Equal([_alice.Id, _bob.Id], (await Rooms.GetRoomAsync(room.Id, ct))!.Members.Select(m => m.Id));
+        Assert.Equal([_alice.Id, _bob.Id, _carol.Id], (await Rooms.GetRoomAsync(room.Id, ct))!.Members.Select(m => m.Id));
 
         Assert.True(await Rooms.RemoveRoomMemberAsync(room.Id, _bob.Id, ct));
         Assert.False(await Rooms.RemoveRoomMemberAsync(room.Id, _bob.Id, ct));
         Assert.False(await Rooms.RemoveRoomMemberAsync(room.Id, _alice.Id, ct));
-        Assert.Single((await Rooms.GetRoomAsync(room.Id, ct))!.Members);
+        Assert.Equal([_alice.Id, _carol.Id], (await Rooms.GetRoomAsync(room.Id, ct))!.Members.Select(m => m.Id));
     }
 
     [Fact]
@@ -324,6 +360,38 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         Assert.Equal("captioned", edited.Text);
         Assert.Equal([file], edited.Attachments);
         Assert.Equal([_bob.Username], Assert.Single(edited.Reactions!).Usernames);
+
+        var loaded = Assert.Single(await Messages.GetRoomMessagesAsync(room.Id, _bob.Id, ct));
+        Assert.Equal(room.Id, loaded.RoomId);
+        Assert.Equal("captioned", loaded.Text);
+        Assert.Equal([file], loaded.Attachments);
+        Assert.Equal([_bob.Username], Assert.Single(loaded.Reactions!).Usernames);
+    }
+
+    [Fact]
+    public async Task Wave3Methods_PreCanceledToken_ThrowOperationCanceledException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var room = await CreateRoomAsync("cancel", true, ct);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Users.SearchUsersAsync("alice", _carol.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Users.GetPinnedUsersAsync(_alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Users.SetPinnedUsersAsync(_alice.Id, [_bob.Id], cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Contacts.GetContactsAsync(_alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Contacts.AddContactAsync(_alice.Id, _bob.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Contacts.RemoveContactAsync(_alice.Id, _bob.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.CreateRoomAsync(_alice.Id, "never", null, true, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.GetRoomAsync(room.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.GetRoomsAsync(_alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.IsRoomMemberAsync(room.Id, _alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.JoinRoomAsync(room.Id, _bob.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.AddRoomMemberAsync(room.Id, _bob.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rooms.RemoveRoomMemberAsync(room.Id, _bob.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Messages.GetRoomMessagesAsync(room.Id, _alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Messages.AddRoomMessageAsync(_alice.Id, room.Id, "hi", cancellationToken: cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Messages.SearchMessagesAsync(_alice.Id, "hi", cancellationToken: cts.Token));
     }
 
     [Fact]

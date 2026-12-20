@@ -22,6 +22,7 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
     private TempDbScope _scope = null!;
     private E2eServer _server = null!;
 
+    private SqliteChatRepository Repository => _server.Services.GetRequiredService<SqliteChatRepository>();
     private IUserRepository Users => _server.Services.GetRequiredService<IUserRepository>();
     private IMessageRepository Messages => _server.Services.GetRequiredService<IMessageRepository>();
 
@@ -266,5 +267,57 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         Assert.Null(await _storage.OpenReadAsync(sent.Attachments![0].Id, alice.Id, ct));
         aliceClient = await LoginAsync(Alice, ct);
         Assert.Empty(await aliceClient.GetMessagesAsync(Bob, ct));
+    }
+
+    [Fact]
+    public async Task ContactsPinnedUsersRoomsAndSearch_SurviveRestart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await RegisterAsync(Alice, ct);
+        await RegisterAsync(Bob, ct);
+        await RegisterAsync(Carol, ct);
+        var alice = await GetAccountAsync(Alice, ct);
+        var bob = await GetAccountAsync(Bob, ct);
+        var carol = await GetAccountAsync(Carol, ct);
+
+        Assert.True(await Repository.AddContactAsync(alice.Id, bob.Id, ct));
+        Assert.True(await Repository.SetPinnedUsersAsync(alice.Id, [carol.Id, bob.Id], ct));
+        var room = await Repository.CreateRoomAsync(alice.Id, "e2e-room", "Restart room", false, ct);
+        Assert.NotNull(room);
+        Assert.True(await Repository.AddRoomMemberAsync(room.Id, bob.Id, ct));
+
+        byte[] payload = CreateContent(binary: false);
+        var saved = await _storage.SaveAsync(alice.Id, new MemoryStream(payload), "room-note.txt", "text/plain", ct);
+        Assert.NotNull(saved);
+        var sent = await Messages.AddRoomMessageAsync(alice.Id, room.Id, "restart room search", [saved.Id], ct);
+        Assert.NotNull(sent);
+
+        await RestartServerAsync();
+
+        Assert.Equal([bob.Id], (await Repository.GetContactsAsync(alice.Id, ct)).Select(u => u.Id));
+        Assert.Equal([carol.Id, bob.Id], (await Repository.GetPinnedUsersAsync(alice.Id, ct)).Select(u => u.Id));
+
+        var reloadedRoom = await Repository.GetRoomAsync(room.Id, ct);
+        Assert.NotNull(reloadedRoom);
+        Assert.Equal("e2e-room", reloadedRoom.Name);
+        Assert.Equal("Restart room", reloadedRoom.Description);
+        Assert.Equal([alice.Id, bob.Id], reloadedRoom.Members.Select(m => m.Id));
+
+        var roomMessages = await Messages.GetRoomMessagesAsync(room.Id, bob.Id, ct);
+        var reloadedMsg = Assert.Single(roomMessages);
+        Assert.Equal(sent.Id, reloadedMsg.Id);
+        Assert.Equal([saved], reloadedMsg.Attachments);
+        Assert.Equal([sent.Id], (await Messages.SearchMessagesAsync(bob.Id, "restart room", roomId: room.Id, cancellationToken: ct)).Select(m => m.Id));
+        Assert.Empty(await Messages.SearchMessagesAsync(carol.Id, "restart room", cancellationToken: ct));
+
+        var download = await _storage.OpenReadAsync(saved.Id, bob.Id, ct);
+        Assert.NotNull(download);
+        await using (download.Content)
+        {
+            using var received = new MemoryStream();
+            await download.Content.CopyToAsync(received, ct);
+            Assert.Equal(payload, received.ToArray());
+        }
+        Assert.Null(await _storage.OpenReadAsync(saved.Id, carol.Id, ct));
     }
 }

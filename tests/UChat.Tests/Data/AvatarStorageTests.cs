@@ -153,6 +153,10 @@ public sealed class AvatarStorageTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         using var tooBig = new MemoryStream(new byte[AttachmentStorage.MaxFileSizeBytes + 1]);
 
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _avatars.SaveAsync(_alice.Id, null!, "image/png", ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _avatars.SaveAsync(_alice.Id, new MemoryStream([1]), null!, ct));
         await Assert.ThrowsAsync<ArgumentException>(() =>
             _avatars.SaveAsync(_alice.Id, new MemoryStream([1]), "image/svg+xml", ct));
         await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -163,6 +167,21 @@ public sealed class AvatarStorageTests : IAsyncLifetime
 
         Assert.Null(await GetAvatarUrlAsync(ct));
         Assert.Empty(StoredFiles());
+    }
+
+    [Fact]
+    public async Task Save_ContentTypeIsCaseInsensitive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        string? url = await _avatars.SaveAsync(_alice.Id, new MemoryStream([1, 2]), "IMAGE/PNG", ct);
+
+        Assert.NotNull(url);
+        Assert.EndsWith(".png", url, StringComparison.Ordinal);
+        var download = _avatars.OpenRead(url);
+        Assert.NotNull(download);
+        await using var stream = download.Content;
+        Assert.Equal("image/png", download.ContentType);
     }
 
     [Theory]

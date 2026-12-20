@@ -428,6 +428,108 @@ public sealed class StartupTests
     }
 
     [Fact]
+    public async Task RollbackMigrations_WithData_PreservesDirectMessageFirstAttachmentAndReactions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_rollback_", ct);
+        var alice = TestData.MakeAccount("rb_alice_" + TestData.Suffix());
+        var bob = TestData.MakeAccount("rb_bob_" + TestData.Suffix());
+        Assert.True(await scope.Repository.TryCreateAccountAsync(alice, ct));
+        Assert.True(await scope.Repository.TryCreateAccountAsync(bob, ct));
+
+        var firstFile = await TestData.UploadAsync(alice.Id, "first", ct, "first.txt", "text/plain");
+        await Task.Delay(15, ct);
+        var secondFile = await TestData.UploadAsync(alice.Id, "second", ct, "second.txt", "text/plain");
+        var direct = await scope.Repository.AddMessageAsync(alice.Id, bob.Id, "keep direct", [firstFile.Id, secondFile.Id], ct);
+        Assert.NotNull(direct);
+        Assert.NotNull(await scope.Repository.ToggleReactionAsync(direct.Id, bob.Id, "👍", ct));
+
+        Assert.True(await scope.Repository.AddContactAsync(alice.Id, bob.Id, ct));
+        Assert.True(await scope.Repository.SetPinnedUsersAsync(alice.Id, [bob.Id], ct));
+        var room = await scope.Repository.CreateRoomAsync(alice.Id, "temp", "desc", true, ct);
+        Assert.NotNull(room);
+        var roomFile = await TestData.UploadAsync(alice.Id, "room", ct, "room.txt", "text/plain");
+        var roomMsg = await scope.Repository.AddRoomMessageAsync(alice.Id, room.Id, "drop room msg", [roomFile.Id], ct);
+        Assert.NotNull(roomMsg);
+        Assert.NotNull(await scope.Repository.ToggleReactionAsync(roomMsg.Id, alice.Id, "🔥", ct));
+        Assert.NotNull(await new AvatarStorage().SaveAsync(alice.Id, new MemoryStream([1, 2]), "image/png", ct));
+
+        var dbContextType = typeof(SqliteChatRepository).Assembly.GetType("UChat.Data.AppDbContext", throwOnError: true)!;
+        await using (var db = (DbContext)Activator.CreateInstance(dbContextType)!)
+        {
+            await db.GetService<IMigrator>().MigrateAsync(Wave1FixMigrationId, ct);
+        }
+
+        var userCols = await GetTableColumnsAsync(scope, "Users", ct);
+        Assert.Contains("AvatarData", userCols);
+        Assert.DoesNotContain("AvatarUrl", userCols);
+
+        await using (var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct))
+        {
+            await using (var tableCmd = connection.CreateCommand())
+            {
+                tableCmd.CommandText =
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' " +
+                    "AND name IN ('Attachments', 'Contacts', 'PinnedUsers', 'Rooms', 'RoomMembers');";
+                Assert.Equal(0, Convert.ToInt32(await tableCmd.ExecuteScalarAsync(ct)));
+            }
+
+            await using (var msgCmd = connection.CreateCommand())
+            {
+                msgCmd.CommandText =
+                    "SELECT Id, Content, AttachmentUrl, AttachmentName, AttachmentContentType, AttachmentSizeBytes FROM Messages;";
+                await using var reader = await msgCmd.ExecuteReaderAsync(ct);
+                Assert.True(await reader.ReadAsync(ct));
+                Assert.Equal(TempDbScope.ToSqliteGuid(direct.Id), reader.GetString(0));
+                Assert.Equal("keep direct", reader.GetString(1));
+                Assert.Equal($"/uploads/{firstFile.Id:N}", reader.GetString(2));
+                Assert.Equal("first.txt", reader.GetString(3));
+                Assert.Equal("text/plain", reader.GetString(4));
+                Assert.Equal(firstFile.SizeBytes, reader.GetInt64(5));
+                Assert.False(await reader.ReadAsync(ct));
+            }
+        }
+
+        await using (var db = (DbContext)Activator.CreateInstance(dbContextType)!)
+        {
+            await db.GetService<IMigrator>().MigrateAsync(Wave1MigrationId, ct);
+        }
+
+        await using (var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct))
+        {
+            await using var rxCmd = connection.CreateCommand();
+            rxCmd.CommandText = "SELECT Id, MessageId, SenderId, Emoji FROM MessageReactions;";
+            await using var reader = await rxCmd.ExecuteReaderAsync(ct);
+            Assert.True(await reader.ReadAsync(ct));
+            Assert.True(Guid.TryParse(reader.GetString(0), out _));
+            Assert.Equal(TempDbScope.ToSqliteGuid(direct.Id), reader.GetString(1));
+            Assert.Equal(TempDbScope.ToSqliteGuid(bob.Id), reader.GetString(2));
+            Assert.Equal("👍", reader.GetString(3));
+            Assert.False(await reader.ReadAsync(ct));
+        }
+
+        await scope.Repository.InitializeAsync(ct);
+        var restored = await scope.Repository.GetMessageAsync(direct.Id, ct);
+        Assert.NotNull(restored);
+        Assert.Equal([firstFile], restored.Attachments);
+        Assert.Equal([bob.Username], Assert.Single(restored.Reactions!).Usernames);
+    }
+
+    [Fact]
+    public async Task DeleteUser_RestrictsAttachmentUploader()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_startup_", ct);
+        var uploader = TestData.MakeAccount("att_up_" + TestData.Suffix());
+        Assert.True(await scope.Repository.TryCreateAccountAsync(uploader, ct));
+        await TestData.UploadAsync(uploader.Id, "draft", ct);
+
+        await using var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct);
+        var ex = await Assert.ThrowsAsync<SqliteException>(() => DeleteUserRawAsync(connection, uploader.Id, ct));
+        Assert.Equal(SqliteConstraintTrigger, ex.SqliteExtendedErrorCode);
+    }
+
+    [Fact]
     public async Task MessagesTable_DefinesExpectedCheckConstraints()
     {
         var ct = TestContext.Current.CancellationToken;

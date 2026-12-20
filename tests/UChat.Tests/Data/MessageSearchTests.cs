@@ -177,4 +177,15 @@ public sealed class MessageSearchTests : IAsyncLifetime
         Assert.True(await Messages.DeleteMessageAsync(message.Id, _alice.Id, ct));
         Assert.Empty(await SearchAsync(_bob, "new", ct));
     }
+
+    [Fact]
+    public async Task Search_IgnoresAttachmentOnlyMessages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = await TestData.UploadAsync(_alice.Id, "binary", ct, "match.txt", "text/plain");
+        Assert.NotNull(await Messages.AddMessageAsync(_alice.Id, _bob.Id, null, [file.Id], ct));
+        await SendAsync(_alice, _bob, "match text", ct);
+
+        Assert.Equal(["match text"], await SearchAsync(_bob, "match", ct));
+    }
 }

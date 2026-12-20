@@ -242,6 +242,39 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AddRoomMessage_BlankWithoutAttachments_AndNonMemberWithAttachment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        IRoomRepository rooms = _scope.Repository;
+        var room = await rooms.CreateRoomAsync(_alice.Id, "media", null, false, ct);
+        Assert.NotNull(room);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Messages.AddRoomMessageAsync(_alice.Id, room.Id, "   ", [], ct));
+
+        var bobFile = await TestData.UploadAsync(_bob.Id, "outsider file", ct);
+        Assert.Null(await Messages.AddRoomMessageAsync(_bob.Id, room.Id, null, [bobFile.Id], ct));
+        Assert.Equal("outsider file", await TestData.ReadAsync(await _storage.OpenReadAsync(bobFile.Id, _bob.Id, ct), ct));
+        Assert.Null(await _storage.OpenReadAsync(bobFile.Id, _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task DeleteAttachment_MessageWithText_AllowsDeletingLastAttachment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var message = await SendFilesAsync("still has text", ct, "only file");
+        Guid fileId = message.Attachments![0].Id;
+
+        Assert.True(await _storage.DeleteAsync(fileId, _alice.Id, ct));
+
+        var fetched = await Messages.GetMessageAsync(message.Id, ct);
+        Assert.NotNull(fetched);
+        Assert.Equal("still has text", fetched.Text);
+        Assert.Empty(fetched.Attachments!);
+        Assert.Empty(StoredFiles());
+    }
+
+    [Fact]
     public async Task AddMessage_EmptyAttachmentIdsWithoutText_ThrowsArgumentException()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -301,6 +334,22 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
 
         using var archive = ZipFile.OpenRead(backup);
         Assert.Equal("uchat.db", Assert.Single(archive.Entries).FullName);
+    }
+
+    [Fact]
+    public async Task Backup_InvalidDirectoryOrCanceled_ThrowsAndLeavesNoFiles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var service = new BackupService();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => service.CreateBackupAsync(null!, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.CreateBackupAsync("   ", ct));
+
+        string destination = Path.Combine(_scope.RootPath, "canceled_backups");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.CreateBackupAsync(destination, cts.Token));
+        Assert.Empty(Directory.GetFiles(destination));
     }
 
     private sealed class FailingStorage : IAttachmentStorage
