@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="UChat.App.Views.AuthView" Background="{DynamicResource AppBackgroundBrush}">
+  <Grid RowDefinitions="37,*" Background="{DynamicResource AppBackgroundBrush}">
+    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+      <TextBlock Text="uchat" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Border>
+
+    <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Border Width="484" Padding="0" Background="Transparent">
+        <StackPanel Spacing="24" HorizontalAlignment="Center">
+          <StackPanel Spacing="7" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+            <TextBlock x:Name="HeaderTitle" Text="sign in" Classes="mono-title" FontSize="34" HorizontalAlignment="Left" />
+            <TextBlock x:Name="HeaderSubtitle" Text="log in to pick up your conversations." Classes="muted" FontSize="16" HorizontalAlignment="Left" />
+          </StackPanel>
+
+          <StackPanel Spacing="12">
+            <TextBlock Text="username or email" Classes="section-title" />
+            <TextBox x:Name="UsernameBox" Classes="auth-box" />
+            <TextBlock Text="password" Classes="section-title" />
+            <TextBox x:Name="PasswordBox" Classes="auth-box" PasswordChar="*" />
+          </StackPanel>
+
+          <TextBlock x:Name="ErrorText" Classes="error-label" IsVisible="False" />
+          <StackPanel Spacing="18" Margin="0,2,0,0">
+            <Button x:Name="SubmitButton" Classes="primary-btn" Width="240" Height="44" HorizontalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+              <TextBlock x:Name="ModePrompt" Text="new to uchat?" Classes="muted" VerticalAlignment="Center" />
+              <Button x:Name="ToggleButton" Classes="secondary-btn auth-switch-btn" Width="106" Height="36" />
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

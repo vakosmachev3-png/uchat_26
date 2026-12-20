@@ -1,0 +1,66 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="UChat.App.Views.EditProfileView" Background="{DynamicResource AppBackgroundBrush}">
+  <Grid RowDefinitions="37,*" Background="{DynamicResource AppBackgroundBrush}">
+    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+      <Button x:Name="CancelButton" Classes="back-link" HorizontalAlignment="Left" Margin="24,0">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <Path Data="{StaticResource BackIcon}" Width="14" Height="14" Stroke="{DynamicResource IconBrush}" StrokeThickness="1.8" Stretch="Uniform" />
+          <TextBlock Text="cancel" />
+        </StackPanel>
+      </Button>
+    </Border>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Width="640" Margin="24,34" Spacing="22" HorizontalAlignment="Center">
+        <StackPanel Spacing="8">
+          <TextBlock Text="edit profile" Classes="mono-title" FontSize="30" />
+          <TextBlock Text="update your photo and the details people see in chat." Classes="muted" FontSize="14" />
+        </StackPanel>
+        <Border Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
+          <StackPanel Spacing="16">
+            <TextBlock Text="profile photo" Classes="section-title" />
+            <StackPanel Orientation="Horizontal" Spacing="14">
+              <Border x:Name="AvatarFrame" Classes="avatar" Width="64" Height="64" Background="{DynamicResource AvatarRoseBrush}" ClipToBounds="True">
+                <Grid>
+                  <TextBlock x:Name="AvatarText" Classes="avatar-letter" FontSize="20" />
+                  <Image x:Name="AvatarImage" IsVisible="False" Stretch="UniformToFill" />
+                </Grid>
+              </Border>
+              <StackPanel VerticalAlignment="Center" Spacing="7">
+                <TextBlock Text="no photo? initials use your name or username." Classes="muted" FontSize="11" />
+                <Button x:Name="UploadButton" Content="upload photo" Classes="secondary-btn" HorizontalAlignment="Left" />
+                <Button x:Name="RemovePhotoButton" Classes="secondary-btn" HorizontalAlignment="Left" />
+              </StackPanel>
+            </StackPanel>
+            <TextBlock Text="avatar background" Classes="section-title" />
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button x:Name="RoseButton" Classes="avatar-swatch rose" Tag="#FFCDCD" />
+              <Button x:Name="SageButton" Classes="avatar-swatch sage" Tag="#CFDECE" />
+              <Button x:Name="MistButton" Classes="avatar-swatch mist" Tag="#CDDDE8" />
+              <Button x:Name="LilacButton" Classes="avatar-swatch lilac" Tag="#DBD2E8" />
+              <Button x:Name="SandButton" Classes="avatar-swatch sand" Tag="#E8D6C2" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
+          <StackPanel Spacing="12">
+            <TextBlock Text="first name" Classes="section-title" />
+            <TextBox x:Name="FirstNameBox" Classes="form-box" />
+            <TextBlock Text="last name" Classes="section-title" />
+            <TextBox x:Name="LastNameBox" Classes="form-box" />
+            <TextBlock Text="username" Classes="section-title" />
+            <TextBox x:Name="UsernameBox" Classes="form-box" />
+            <TextBlock Text="email" Classes="section-title" />
+            <TextBox x:Name="EmailBox" Classes="form-box" />
+            <TextBlock Text="bio / about" Classes="section-title" />
+            <TextBox x:Name="BioBox" Classes="form-box" AcceptsReturn="True" Height="90" TextWrapping="Wrap" VerticalContentAlignment="Top" />
+            <TextBlock Text="keep it short. this appears on your profile." Classes="muted" FontSize="11" />
+          </StackPanel>
+        </Border>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+          <Button x:Name="DiscardButton" Content="discard changes" Classes="secondary-btn" />
+          <Button x:Name="SaveButton" Content="save" Classes="primary-btn" Padding="18,9" />
+        </StackPanel>
+        <TextBlock x:Name="ErrorText" Classes="error-label" IsVisible="False" />
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>
