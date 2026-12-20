@@ -2,10 +2,9 @@ namespace UChat.Security;
 
 public sealed class ContactIdentifierValidator : IContactIdentifierValidator
 {
-    public const int MinUsernameLength = 2;
-    public const int MaxUsernameLength = 64;
+    public const int MinUsernameLength = 3;
+    public const int MaxUsernameLength = 32;
     public const int MaxEmailLength = 254;
-    public const int MaxEmailLocalPartLength = 64;
 
     public string Normalize(string? identifier) =>
         string.IsNullOrWhiteSpace(identifier)
@@ -61,7 +60,7 @@ public sealed class ContactIdentifierValidator : IContactIdentifierValidator
             if (!IsValidUsername(normalized))
             {
                 return ContactIdentifierValidationResult.Failure(
-                    $"Contact username must be {MinUsernameLength}-{MaxUsernameLength} characters and contain only letters, digits, '.', '_', or '-'.");
+                    $"Contact username must be {MinUsernameLength}-{MaxUsernameLength} characters and contain only English letters, digits, '.', '_', or '-'.");
             }
 
             kind = ContactIdentifierKind.Username;
@@ -88,14 +87,9 @@ public sealed class ContactIdentifierValidator : IContactIdentifierValidator
             return false;
         }
 
-        if (username.StartsWith('.') || username.EndsWith('.') || username.Contains("..", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
         foreach (char c in username)
         {
-            if (!char.IsLetterOrDigit(c) && c is not ('_' or '-' or '.'))
+            if (!IsAsciiUsernameChar(c))
             {
                 return false;
             }
@@ -104,11 +98,25 @@ public sealed class ContactIdentifierValidator : IContactIdentifierValidator
         return true;
     }
 
+    private static bool IsAsciiUsernameChar(char c) =>
+        (c is >= 'a' and <= 'z')
+        || (c is >= 'A' and <= 'Z')
+        || (c is >= '0' and <= '9')
+        || c is '_' or '.' or '-';
+
     private static bool IsValidEmail(string email)
     {
         if (email.Length > MaxEmailLength)
         {
             return false;
+        }
+
+        foreach (char c in email)
+        {
+            if (c is < '!' or > '~')
+            {
+                return false;
+            }
         }
 
         int atIndex = email.IndexOf('@');
@@ -117,53 +125,7 @@ public sealed class ContactIdentifierValidator : IContactIdentifierValidator
             return false;
         }
 
-        string localPart = email[..atIndex];
-        string domainPart = email[(atIndex + 1)..];
-
-        if (localPart.Length > MaxEmailLocalPartLength
-            || localPart.StartsWith('.')
-            || localPart.EndsWith('.')
-            || localPart.Contains("..", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        foreach (char c in localPart)
-        {
-            if (!char.IsLetterOrDigit(c) && c is not ('.' or '_' or '-' or '+'))
-            {
-                return false;
-            }
-        }
-
-        if (!domainPart.Contains('.') || domainPart.StartsWith('.') || domainPart.EndsWith('.'))
-        {
-            return false;
-        }
-
-        string[] labels = domainPart.Split('.');
-        if (labels.Length < 2)
-        {
-            return false;
-        }
-
-        foreach (string label in labels)
-        {
-            if (label.Length is 0 or > 63 || label.StartsWith('-') || label.EndsWith('-'))
-            {
-                return false;
-            }
-
-            foreach (char c in label)
-            {
-                if (!char.IsLetterOrDigit(c) && c != '-')
-                {
-                    return false;
-                }
-            }
-        }
-
-        string tld = labels[^1];
-        return tld.Length >= 2 && tld.All(char.IsLetter);
+        ReadOnlySpan<char> domainPart = email.AsSpan(atIndex + 1);
+        return domainPart.Length >= 3 && domainPart[1..^1].Contains('.');
     }
 }
