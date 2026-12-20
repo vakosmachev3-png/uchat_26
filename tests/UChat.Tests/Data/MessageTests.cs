@@ -598,6 +598,13 @@ public sealed class MessageTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Messages.AddMessageAsync(_alice.Id, _bob.Id, "Should not save", cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Messages.AddMessageAsync(
+                _alice.Id,
+                _bob.Id,
+                "Should not save",
+                new StoredAttachment("/uploads/cancel", "c.txt", "text/plain", 1),
+                cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Messages.GetMessageAsync(msg.Id, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Messages.GetConversationAsync(_alice.Id, _bob.Id, cts.Token));
@@ -605,6 +612,8 @@ public sealed class MessageTests : IAsyncLifetime
             () => Messages.DeleteMessageAsync(msg.Id, _alice.Id, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Messages.EditMessageAsync(msg.Id, "Should not save", _alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Messages.ToggleReactionAsync(msg.Id, _alice.Id, "👍", cts.Token));
 
         Assert.NotNull(await Messages.GetMessageAsync(msg.Id, ct));
     }

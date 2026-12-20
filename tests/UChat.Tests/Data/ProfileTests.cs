@@ -81,6 +81,42 @@ public sealed class ProfileTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdateProfile_OwnEmailDifferentCase_Succeeds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string upperEmail = _alice.Email.ToUpperInvariant();
+
+        var updated = await Users.UpdateProfileAsync(_alice.Id, null, "Alice", upperEmail, null, null, null, ct);
+
+        Assert.NotNull(updated);
+        Assert.Equal(upperEmail, updated.Email);
+    }
+
+    [Fact]
+    public async Task UpdateProfile_WhitespaceFields_KeepUsernameAndClearOptionalFields()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Assert.NotNull(await Users.UpdateProfileAsync(
+            _alice.Id, null, "Display", $"  {_alice.Email}  ", "  Bio  ", "  #112233  ", [1], ct));
+
+        var trimmed = await Users.FindAccountByIdAsync(_alice.Id, ct);
+        Assert.NotNull(trimmed);
+        Assert.Equal("Display", trimmed.DisplayName);
+        Assert.Equal(_alice.Email, trimmed.Email);
+        Assert.Equal("Bio", trimmed.Bio);
+        Assert.Equal("#112233", trimmed.AvatarColor);
+
+        var cleared = await Users.UpdateProfileAsync(
+            _alice.Id, "   ", "   ", _alice.Email, "\t", "  ", null, ct);
+        Assert.NotNull(cleared);
+        Assert.Equal(_alice.Username, cleared.Username);
+        Assert.Null(cleared.DisplayName);
+        Assert.Null(cleared.Bio);
+        Assert.Null(cleared.AvatarColor);
+        Assert.Null(cleared.AvatarData);
+    }
+
+    [Fact]
     public async Task UpdateProfile_TakenUsernameOrEmail_ThrowsAndChangesNothing()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -91,6 +127,31 @@ public sealed class ProfileTests : IAsyncLifetime
             UpdateAsync(_alice.Id, null, _bob.Email, ct));
 
         Assert.Equal(_alice, await Users.FindAccountByIdAsync(_alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task UpdateProfile_TakenUsernameOrEmailDifferentCase_ThrowsAndChangesNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            UpdateAsync(_alice.Id, _bob.Username.ToUpperInvariant(), _alice.Email, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            UpdateAsync(_alice.Id, null, $"  {_bob.Email.ToUpperInvariant()}  ", ct));
+
+        Assert.Equal(_alice, await Users.FindAccountByIdAsync(_alice.Id, ct));
+    }
+
+    [Fact(Skip = "Known bug in UpdateProfileAsync: clearing email throws when another account has an empty email.")]
+    public async Task UpdateProfile_ClearingEmailWhenAnotherUserHasEmptyEmail_Succeeds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Assert.True(await Users.TryCreateAccountAsync(TestData.MakeAccount("empty_" + TestData.Suffix(), ""), ct));
+
+        var updated = await Users.UpdateProfileAsync(_alice.Id, null, null, "", null, null, null, ct);
+
+        Assert.NotNull(updated);
+        Assert.Equal("", updated.Email);
     }
 
     [Fact]

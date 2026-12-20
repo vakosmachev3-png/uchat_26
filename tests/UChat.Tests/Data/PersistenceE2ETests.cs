@@ -17,7 +17,7 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
     private const string Bob = "e2e_bob";
     private const string Carol = "e2e_carol";
 
-    private readonly AttachmentStorage _storage = new();
+    private AttachmentStorage _storage = null!;
     private TempDbScope _scope = null!;
     private E2eServer _server = null!;
 
@@ -27,6 +27,7 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
     public ValueTask InitializeAsync()
     {
         _scope = TempDbScope.CreateUninitialized("uchat_e2e_");
+        _storage = new AttachmentStorage();
         _server = new E2eServer();
         return ValueTask.CompletedTask;
     }
@@ -95,16 +96,18 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         await RegisterAsync(Alice, ct);
         await RegisterAsync(Bob, ct);
         var alice = await GetAccountAsync(Alice, ct);
-        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, "#336699", avatar, ct));
+        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, "Saved bio", "#336699", avatar, ct));
 
         await RestartServerAsync();
 
         var withAvatar = await GetAccountAsync(Alice, ct);
         Assert.Equal("#336699", withAvatar.AvatarColor);
         Assert.Equal(avatar, withAvatar.AvatarData);
+        Assert.Equal("Saved bio", withAvatar.Bio);
         var bob = await GetAccountAsync(Bob, ct);
         Assert.Null(bob.AvatarColor);
         Assert.Null(bob.AvatarData);
+        Assert.Null(bob.Bio);
 
         Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, null, null, ct));
         await RestartServerAsync();
@@ -112,6 +115,7 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         var withoutAvatar = await GetAccountAsync(Alice, ct);
         Assert.Null(withoutAvatar.AvatarColor);
         Assert.Null(withoutAvatar.AvatarData);
+        Assert.Null(withoutAvatar.Bio);
         Assert.Equal("Alice", withoutAvatar.DisplayName);
         await LoginAsync(Alice, ct);
     }
