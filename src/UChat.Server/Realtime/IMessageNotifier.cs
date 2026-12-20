@@ -17,4 +17,35 @@ public interface IMessageNotifier
         string toUsername,
         MessageDeletedEvent deletedEvent,
         CancellationToken ct = default);
+
+    Task NotifyRoomMessageDeletedAsync(
+        Guid roomId,
+        MessageDeletedEvent deletedEvent,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    Task NotifyUserAvatarUpdatedAsync(
+        UserAvatarUpdatedEvent avatarEvent,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    Task NotifyMessageReactionUpdatedAsync(
+        MessageReactionUpdatedEvent reactionEvent,
+        Guid? roomId,
+        string? fromUsername,
+        string? toUsername,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    Task NotifyRoomCreatedOrUpdatedAsync(
+        RoomCreatedOrUpdatedEvent roomEvent,
+        IReadOnlyList<string> memberUsernames,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    Task AddUserToRoomGroupAsync(
+        string username,
+        Guid roomId,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    Task RemoveUserFromRoomGroupAsync(
+        string username,
+        Guid roomId,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

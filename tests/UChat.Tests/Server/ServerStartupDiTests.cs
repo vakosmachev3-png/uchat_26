@@ -7,6 +7,7 @@ using UChat.Security;
 using UChat.Server.Auth;
 using UChat.Server.Realtime;
 using UChat.Server.Routing;
+using UChat.Server.Storage;
 
 namespace UChat.Tests.Server;
 
@@ -15,22 +16,26 @@ public sealed class ServerCollection;
 
 public class UChatServerFactory : WebApplicationFactory<Program>
 {
-    private readonly string _dbPath =
-        Path.Combine(Path.GetTempPath(), $"uchat_test_{Guid.NewGuid():N}.db");
+    private readonly string _dataDir =
+        Path.Combine(Path.GetTempPath(), $"uchat_test_{Guid.NewGuid():N}");
     private readonly string? _previousPort;
     private readonly string? _previousData;
+
+    public string DataDirectory => _dataDir;
 
     public UChatServerFactory()
     {
         _previousPort = Environment.GetEnvironmentVariable("UCHAT_PORT");
         _previousData = Environment.GetEnvironmentVariable("UCHAT_DATA");
 
+        Directory.CreateDirectory(_dataDir);
+
         if (string.IsNullOrWhiteSpace(_previousPort))
         {
             Environment.SetEnvironmentVariable("UCHAT_PORT", "5000");
         }
 
-        Environment.SetEnvironmentVariable("UCHAT_DATA", _dbPath);
+        Environment.SetEnvironmentVariable("UCHAT_DATA", _dataDir);
     }
 
     public override async ValueTask DisposeAsync()
@@ -41,10 +46,9 @@ public class UChatServerFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("UCHAT_PORT", _previousPort);
         Environment.SetEnvironmentVariable("UCHAT_DATA", _previousData);
 
-        foreach (var path in (string[])[_dbPath, $"{_dbPath}-wal", $"{_dbPath}-shm"])
+        if (Directory.Exists(_dataDir))
         {
-            if (File.Exists(path))
-                File.Delete(path);
+            Directory.Delete(_dataDir, recursive: true);
         }
     }
 }
@@ -72,9 +76,13 @@ public class ServerLaunchTests(UChatServerFactory factory) : IClassFixture<UChat
 
         var users = scope.ServiceProvider.GetRequiredService<IUserRepository>();
         var messages = scope.ServiceProvider.GetRequiredService<IMessageRepository>();
+        var contacts = scope.ServiceProvider.GetRequiredService<IContactRepository>();
+        var rooms = scope.ServiceProvider.GetRequiredService<IRoomRepository>();
 
         Assert.NotNull(users);
         Assert.Same(users, messages);
+        Assert.Same(users, contacts);
+        Assert.Same(users, rooms);
     }
 
     [Fact]
@@ -89,6 +97,21 @@ public class ServerLaunchTests(UChatServerFactory factory) : IClassFixture<UChat
         Assert.Same(
             scope1.ServiceProvider.GetRequiredService<ISessionService>(),
             scope2.ServiceProvider.GetRequiredService<ISessionService>());
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<IFileValidator>(),
+            scope2.ServiceProvider.GetRequiredService<IFileValidator>());
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<IContactIdentifierValidator>(),
+            scope2.ServiceProvider.GetRequiredService<IContactIdentifierValidator>());
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<IRoomAccessPolicy>(),
+            scope2.ServiceProvider.GetRequiredService<IRoomAccessPolicy>());
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<ISqlLikeEscaper>(),
+            scope2.ServiceProvider.GetRequiredService<ISqlLikeEscaper>());
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<IFileStorageService>(),
+            scope2.ServiceProvider.GetRequiredService<IFileStorageService>());
 
         var notifier1 = scope1.ServiceProvider.GetRequiredService<IMessageNotifier>();
         var notifier2 = scope2.ServiceProvider.GetRequiredService<IMessageNotifier>();
