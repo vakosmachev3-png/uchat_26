@@ -1,4 +1,8 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using UChat.Data;
 using Xunit;
 
 namespace UChat.Tests.Data;
@@ -243,6 +247,184 @@ public sealed class StartupTests
         Assert.NotNull(sql);
         Assert.Contains("CK_Users_Usernames_Format", sql, StringComparison.Ordinal);
         Assert.Contains("CK_Users_Email_Format", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wave3Tables_ExistWithExpectedIndexes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_startup_", ct);
+        await using var connection = await scope.OpenConnectionAsync(foreignKeys: false, ct);
+
+        await using (var tableCmd = connection.CreateCommand())
+        {
+            tableCmd.CommandText =
+                "SELECT name FROM sqlite_master " +
+                "WHERE type = 'table' AND name IN ('Attachments', 'Contacts', 'PinnedUsers', 'Rooms', 'RoomMembers') " +
+                "ORDER BY name;";
+            var tables = new List<string>();
+            await using var reader = await tableCmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                tables.Add(reader.GetString(0));
+
+            Assert.Equal(["Attachments", "Contacts", "PinnedUsers", "RoomMembers", "Rooms"], tables);
+        }
+
+        await using (var indexCmd = connection.CreateCommand())
+        {
+            indexCmd.CommandText =
+                "SELECT name FROM sqlite_master " +
+                "WHERE type = 'index' AND tbl_name IN ('Contacts', 'PinnedUsers', 'RoomMembers', 'Rooms') AND sql IS NOT NULL;";
+            var indexes = new HashSet<string>(StringComparer.Ordinal);
+            await using var reader = await indexCmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                indexes.Add(reader.GetString(0));
+
+            Assert.Contains("IX_Contacts_ContactUserId", indexes);
+            Assert.Contains("IX_PinnedUsers_PinnedUserId", indexes);
+            Assert.Contains("IX_RoomMembers_UserId", indexes);
+            Assert.Contains("IX_Rooms_OwnerId", indexes);
+        }
+    }
+
+    [Fact]
+    public async Task RoomsTable_HasOptionalDescriptionAndEnforcesNameConstraint()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_startup_", ct);
+        var info = await GetTableInfoAsync(scope, "Rooms", ct);
+
+        Assert.True(info["Name"]);
+        Assert.False(info["Description"]);
+
+        var owner = TestData.MakeAccount("rm_own_" + TestData.Suffix());
+        Assert.True(await scope.Repository.TryCreateAccountAsync(owner, ct));
+        await using var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct);
+
+        await InsertRawRoomAsync(connection, owner.Id, "x", ct);
+        await InsertRawRoomAsync(connection, owner.Id, new string('a', 64), ct);
+
+        foreach (string badName in new[] { "", "   ", new string('a', 65) })
+        {
+            var ex = await Assert.ThrowsAsync<SqliteException>(() => InsertRawRoomAsync(connection, owner.Id, badName, ct));
+            Assert.Equal(SqliteConstraintCheck, ex.SqliteExtendedErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteUser_CascadesToContactsPinnedUsersAndRoomMembers_RestrictsRoomOwner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_startup_", ct);
+        string s = TestData.Suffix();
+        var owner = TestData.MakeAccount("own_" + s);
+        var member = TestData.MakeAccount("mem_" + s);
+        Assert.True(await scope.Repository.TryCreateAccountAsync(owner, ct));
+        Assert.True(await scope.Repository.TryCreateAccountAsync(member, ct));
+
+        var room = await scope.Repository.CreateRoomAsync(owner.Id, "team", null, false, ct);
+        Assert.NotNull(room);
+        Assert.True(await scope.Repository.AddRoomMemberAsync(room.Id, member.Id, ct));
+        Assert.True(await scope.Repository.AddContactAsync(owner.Id, member.Id, ct));
+        Assert.True(await scope.Repository.AddContactAsync(member.Id, owner.Id, ct));
+        Assert.True(await scope.Repository.SetPinnedUsersAsync(owner.Id, [member.Id], ct));
+        Assert.True(await scope.Repository.SetPinnedUsersAsync(member.Id, [owner.Id], ct));
+
+        await using var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct);
+
+        var ownerEx = await Assert.ThrowsAsync<SqliteException>(() => DeleteUserRawAsync(connection, owner.Id, ct));
+        Assert.Equal(SqliteConstraintTrigger, ownerEx.SqliteExtendedErrorCode);
+
+        Assert.Equal(1, await DeleteUserRawAsync(connection, member.Id, ct));
+        await using var countCmd = connection.CreateCommand();
+        countCmd.CommandText =
+            "SELECT (SELECT COUNT(*) FROM Contacts) + (SELECT COUNT(*) FROM PinnedUsers) + " +
+            "(SELECT COUNT(*) FROM RoomMembers WHERE UserId = $id);";
+        countCmd.Parameters.AddWithValue("$id", TempDbScope.ToSqliteGuid(member.Id));
+        Assert.Equal(0, Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct)));
+    }
+
+    [Fact]
+    public async Task DeleteRoom_CascadesToRoomMembers_RestrictsMessages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_startup_", ct);
+        string s = TestData.Suffix();
+        var owner = TestData.MakeAccount("dr_own_" + s);
+        var member = TestData.MakeAccount("dr_mem_" + s);
+        Assert.True(await scope.Repository.TryCreateAccountAsync(owner, ct));
+        Assert.True(await scope.Repository.TryCreateAccountAsync(member, ct));
+
+        var emptyRoom = await scope.Repository.CreateRoomAsync(owner.Id, "empty", null, true, ct);
+        var busyRoom = await scope.Repository.CreateRoomAsync(owner.Id, "busy", null, true, ct);
+        Assert.NotNull(emptyRoom);
+        Assert.NotNull(busyRoom);
+        Assert.True(await scope.Repository.JoinRoomAsync(emptyRoom.Id, member.Id, ct));
+        Assert.NotNull(await scope.Repository.AddRoomMessageAsync(owner.Id, busyRoom.Id, "keep room", cancellationToken: ct));
+
+        await using var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct);
+
+        var busyEx = await Assert.ThrowsAsync<SqliteException>(() => DeleteRoomRawAsync(connection, busyRoom.Id, ct));
+        Assert.Equal(SqliteConstraintTrigger, busyEx.SqliteExtendedErrorCode);
+
+        Assert.Equal(1, await DeleteRoomRawAsync(connection, emptyRoom.Id, ct));
+        await using var countCmd = connection.CreateCommand();
+        countCmd.CommandText = "SELECT COUNT(*) FROM RoomMembers WHERE RoomId = $id;";
+        countCmd.Parameters.AddWithValue("$id", TempDbScope.ToSqliteGuid(emptyRoom.Id));
+        Assert.Equal(0, Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct)));
+    }
+
+    [Fact]
+    public async Task MigrateFromWave1_MovesLegacyAttachmentToAttachmentsTableAndReplacesAvatarData()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = TempDbScope.CreateUninitialized("uchat_wave3_mig_");
+
+        var dbContextType = typeof(SqliteChatRepository).Assembly.GetType("UChat.Data.AppDbContext", throwOnError: true)!;
+        await using (var db = (DbContext)Activator.CreateInstance(dbContextType)!)
+        {
+            await db.GetService<IMigrator>().MigrateAsync(Wave1FixMigrationId, ct);
+        }
+
+        Guid senderId = Guid.NewGuid();
+        Guid recipientId = Guid.NewGuid();
+        Guid messageId = Guid.NewGuid();
+        Guid attachmentId = Guid.NewGuid();
+        string legacyUrl = $"/uploads/{attachmentId:N}";
+        long sentAt = DateTimeOffset.UtcNow.UtcTicks;
+
+        await using (var connection = await scope.OpenConnectionAsync(foreignKeys: true, ct))
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText =
+                """
+                INSERT INTO Users (Id, Username, PasswordHash, PasswordSalt, Email, CreatedAt, AvatarData)
+                VALUES ($s, 'legacy_s', 'h', 'salt', 's@example.test', $t, X'0102'),
+                       ($r, 'legacy_r', 'h', 'salt', 'r@example.test', $t, NULL);
+                INSERT INTO Messages (Id, SenderId, RecipientId, Content, SentAt, IsEdited,
+                                      AttachmentUrl, AttachmentName, AttachmentContentType, AttachmentSizeBytes)
+                VALUES ($m, $s, $r, 'legacy', $t, 0, $url, 'old.txt', 'text/plain', 42);
+                """;
+            cmd.Parameters.AddWithValue("$s", TempDbScope.ToSqliteGuid(senderId));
+            cmd.Parameters.AddWithValue("$r", TempDbScope.ToSqliteGuid(recipientId));
+            cmd.Parameters.AddWithValue("$m", TempDbScope.ToSqliteGuid(messageId));
+            cmd.Parameters.AddWithValue("$t", sentAt);
+            cmd.Parameters.AddWithValue("$url", legacyUrl);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await scope.Repository.InitializeAsync(ct);
+
+        var userCols = await GetTableColumnsAsync(scope, "Users", ct);
+        Assert.DoesNotContain("AvatarData", userCols);
+        Assert.Contains("AvatarUrl", userCols);
+
+        var msg = await scope.Repository.GetMessageAsync(messageId, ct);
+        Assert.NotNull(msg);
+        Assert.Null(msg.RoomId);
+        Assert.Equal("legacy", msg.Text);
+        var migrated = Assert.Single(msg.Attachments!);
+        Assert.Equal(new StoredAttachment(attachmentId, "old.txt", "text/plain", 42), migrated);
     }
 
     [Fact]
@@ -595,6 +777,34 @@ public sealed class StartupTests
         command.Parameters.AddWithValue("$content", (object?)content ?? DBNull.Value);
         command.Parameters.AddWithValue("$sentAt", DateTimeOffset.UtcNow.UtcTicks);
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task InsertRawRoomAsync(
+        SqliteConnection connection,
+        Guid ownerId,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "INSERT INTO Rooms (Id, Name, OwnerId, IsPublic, CreatedAt) " +
+            "VALUES ($id, $name, $ownerId, 1, $createdAt);";
+        command.Parameters.AddWithValue("$id", TempDbScope.ToSqliteGuid(Guid.NewGuid()));
+        command.Parameters.AddWithValue("$name", name);
+        command.Parameters.AddWithValue("$ownerId", TempDbScope.ToSqliteGuid(ownerId));
+        command.Parameters.AddWithValue("$createdAt", DateTimeOffset.UtcNow.UtcTicks);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<int> DeleteRoomRawAsync(
+        SqliteConnection connection,
+        Guid roomId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM Rooms WHERE Id = $id;";
+        command.Parameters.AddWithValue("$id", TempDbScope.ToSqliteGuid(roomId));
+        return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<int> DeleteUserRawAsync(

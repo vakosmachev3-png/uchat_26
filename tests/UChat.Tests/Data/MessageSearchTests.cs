@@ -113,6 +113,52 @@ public sealed class MessageSearchTests : IAsyncLifetime
         Assert.Equal(["item 3", "item 2"], found.Select(m => m.Text));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             Messages.SearchMessagesAsync(_alice.Id, "item", limit: 0, cancellationToken: ct));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            Messages.SearchMessagesAsync(_alice.Id, "item", limit: -5, cancellationToken: ct));
+    }
+
+    [Fact]
+    public async Task Search_WithBothRoomIdAndWithUserId_ReturnsNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var room = await _scope.Repository.CreateRoomAsync(_alice.Id, "room", null, true, ct);
+        Assert.NotNull(room);
+        Assert.True(await _scope.Repository.JoinRoomAsync(room.Id, _bob.Id, ct));
+        await SendAsync(_alice, _bob, "overlap direct", ct);
+        Assert.NotNull(await Messages.AddRoomMessageAsync(_alice.Id, room.Id, "overlap room", cancellationToken: ct));
+
+        var found = await Messages.SearchMessagesAsync(
+            _alice.Id, "overlap", roomId: room.Id, withUserId: _bob.Id, cancellationToken: ct);
+
+        Assert.Empty(found);
+    }
+
+    [Fact]
+    public async Task Search_WithSelf_FindsDirectMessagesToSelf()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await SendAsync(_alice, _alice, "note to self", ct);
+        await SendAsync(_alice, _bob, "note to bob", ct);
+
+        var found = await Messages.SearchMessagesAsync(_alice.Id, "note", withUserId: _alice.Id, cancellationToken: ct);
+
+        Assert.Equal(["note to self"], found.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task Search_ReturnsRoomIdAndReactions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var room = await _scope.Repository.CreateRoomAsync(_alice.Id, "private", null, false, ct);
+        Assert.NotNull(room);
+        var sent = await Messages.AddRoomMessageAsync(_alice.Id, room.Id, "findable room msg", cancellationToken: ct);
+        Assert.NotNull(sent);
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, _alice.Id, "👍", ct));
+
+        Assert.Empty(await SearchAsync(_bob, "findable", ct));
+        var found = Assert.Single(await Messages.SearchMessagesAsync(_alice.Id, "findable", cancellationToken: ct));
+        Assert.Equal(room.Id, found.RoomId);
+        Assert.Equal([_alice.Username], Assert.Single(found.Reactions!).Usernames);
     }
 
     [Fact]

@@ -121,6 +121,8 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
 
         Assert.True(await Users.SetPinnedUsersAsync(_alice.Id, [], ct));
         Assert.Empty(await Users.GetPinnedUsersAsync(_alice.Id, ct));
+
+        Assert.False(await Users.SetPinnedUsersAsync(Guid.NewGuid(), [_bob.Id], ct));
     }
 
     [Theory]
@@ -147,6 +149,22 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
 
         Assert.Empty(await Users.SearchUsersAsync("alice", _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task SearchUsers_EscapesBackslashAndSortsMultipleMatches()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dave = TestData.MakeAccount("dave") with { DisplayName = "path\\x" };
+        var erin = TestData.MakeAccount("erin") with { DisplayName = "pathax" };
+        Assert.True(await Users.TryCreateAccountAsync(dave, ct));
+        Assert.True(await Users.TryCreateAccountAsync(erin, ct));
+
+        var escaped = await Users.SearchUsersAsync("h\\x", _carol.Id, ct);
+        Assert.Equal([dave.Id], escaped.Select(u => u.Id));
+
+        var sorted = await Users.SearchUsersAsync("path", _carol.Id, ct);
+        Assert.Equal(["dave", "erin"], sorted.Select(u => u.Username));
     }
 
     [Fact]
@@ -203,6 +221,21 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
 
         Assert.Equal(["a public", "b private"], (await Rooms.GetRoomsAsync(_alice.Id, ct)).Select(r => r.Name));
         Assert.Equal(["a public"], (await Rooms.GetRoomsAsync(_bob.Id, ct)).Select(r => r.Name));
+    }
+
+    [Fact]
+    public async Task GetRooms_PrivateRoomVisibility_FollowsMembership()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var secret = await CreateRoomAsync("secret", false, ct);
+
+        Assert.Empty(await Rooms.GetRoomsAsync(_bob.Id, ct));
+
+        Assert.True(await Rooms.AddRoomMemberAsync(secret.Id, _bob.Id, ct));
+        Assert.Equal([secret.Id], (await Rooms.GetRoomsAsync(_bob.Id, ct)).Select(r => r.Id));
+
+        Assert.True(await Rooms.RemoveRoomMemberAsync(secret.Id, _bob.Id, ct));
+        Assert.Empty(await Rooms.GetRoomsAsync(_bob.Id, ct));
     }
 
     [Fact]
@@ -268,6 +301,29 @@ public sealed class ContactAndRoomTests : IAsyncLifetime
         Assert.NotNull(sent);
         Assert.Null(sent.RoomId);
         Assert.Equal(_bob.Id, sent.To);
+    }
+
+    [Fact]
+    public async Task RoomMessage_AttachmentWithoutText_EditAndReactionsPreserveRoomId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var room = await CreateRoomAsync("media", true, ct);
+        Assert.True(await Rooms.JoinRoomAsync(room.Id, _bob.Id, ct));
+        var file = await TestData.UploadAsync(_alice.Id, "img", ct, "pic.png", "image/png");
+
+        var sent = await Messages.AddRoomMessageAsync(_alice.Id, room.Id, null, [file.Id], ct);
+        Assert.NotNull(sent);
+        Assert.Equal(room.Id, sent.RoomId);
+        Assert.Equal("", sent.Text);
+        Assert.Equal([file], sent.Attachments);
+
+        Assert.NotNull(await Messages.ToggleReactionAsync(sent.Id, _bob.Id, "🔥", ct));
+        var edited = await Messages.EditMessageAsync(sent.Id, "captioned", _alice.Id, ct);
+        Assert.NotNull(edited);
+        Assert.Equal(room.Id, edited.RoomId);
+        Assert.Equal("captioned", edited.Text);
+        Assert.Equal([file], edited.Attachments);
+        Assert.Equal([_bob.Username], Assert.Single(edited.Reactions!).Usernames);
     }
 
     [Fact]

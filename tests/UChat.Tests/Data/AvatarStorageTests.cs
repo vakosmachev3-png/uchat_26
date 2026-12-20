@@ -88,6 +88,54 @@ public sealed class AvatarStorageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Delete_UnknownUser_ReturnsFalse()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.False(await _avatars.DeleteAsync(Guid.NewGuid(), ct));
+    }
+
+    [Fact]
+    public async Task Save_InvalidOrCanceledReplacement_KeepsPreviousAvatar()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string? original = await _avatars.SaveAsync(_alice.Id, new MemoryStream([1, 2]), "image/png", ct);
+        Assert.NotNull(original);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _avatars.SaveAsync(_alice.Id, new MemoryStream(), "image/png", ct));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _avatars.SaveAsync(_alice.Id, new MemoryStream([3]), "image/png", cts.Token));
+
+        Assert.Equal(original, await GetAvatarUrlAsync(ct));
+        Assert.Single(StoredFiles());
+        Assert.NotNull(_avatars.OpenRead(original));
+    }
+
+    [Fact]
+    public async Task Save_AndDelete_DoNotAffectOtherUsersAvatar()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var bob = TestData.MakeAccount("bob_" + TestData.Suffix());
+        Assert.True(await _scope.Repository.TryCreateAccountAsync(bob, ct));
+
+        string? aliceUrl = await _avatars.SaveAsync(_alice.Id, new MemoryStream([1]), "image/png", ct);
+        string? bobUrl = await _avatars.SaveAsync(bob.Id, new MemoryStream([2]), "image/webp", ct);
+        Assert.NotNull(aliceUrl);
+        Assert.NotNull(bobUrl);
+
+        Assert.True(await _avatars.DeleteAsync(_alice.Id, ct));
+
+        Assert.Null(await GetAvatarUrlAsync(ct));
+        Assert.Equal(bobUrl, (await _scope.Repository.FindAccountByIdAsync(bob.Id, ct))?.AvatarUrl);
+        Assert.Null(_avatars.OpenRead(aliceUrl));
+        Assert.NotNull(_avatars.OpenRead(bobUrl));
+        Assert.Single(StoredFiles());
+    }
+
+    [Fact]
     public async Task Delete_FilesAreGone_StillClearsUrl()
     {
         var ct = TestContext.Current.CancellationToken;
