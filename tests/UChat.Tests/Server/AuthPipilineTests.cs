@@ -57,6 +57,22 @@ public class AuthPipelineTests(UChatServerFactory factory) : IClassFixture<UChat
         Assert.Equal("unauthorized", error?.Code);
     }
 
+    [Fact]
+    public async Task HubNegotiate_WithValidBearerToken_ReturnsOk()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = factory.CreateClient();
+        var api = new ApiClient(http);
+
+        var auth = await api.RegisterAsync(new RegisterRequest(UniqueUser("hub"), "StrongPass!1"), ct);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ApiRoutes.ChatHub}/negotiate");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
+
+        using var response = await http.SendAsync(request, ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     [Theory]
     [InlineData("", "StrongPass!1")]
     [InlineData("   ", "StrongPass!1")]

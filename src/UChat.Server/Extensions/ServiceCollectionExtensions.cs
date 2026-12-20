@@ -3,6 +3,7 @@ using UChat.Data;
 using UChat.Security;
 using UChat.Server.Auth;
 using UChat.Server.Contracts;
+using UChat.Server.Realtime;
 
 namespace UChat.Server.Extensions;
 
@@ -38,6 +39,9 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped<CurrentUserContext>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<CurrentUserContext>());
+
+        services.AddSignalR();
+        services.AddSingleton<IMessageNotifier, SignalRMessageNotifier>();
 
         return services;
     }

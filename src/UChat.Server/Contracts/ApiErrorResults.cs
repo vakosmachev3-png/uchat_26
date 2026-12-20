@@ -12,6 +12,10 @@ public static class ApiErrorResults
     public static ObjectResult Unauthorized(string code, string message) =>
         Create(StatusCodes.Status401Unauthorized, code, message);
 
+    // for when trying to manipulate other person's message (edit, delete)
+    public static ObjectResult Forbidden(string code, string message) =>
+        Create(StatusCodes.Status403Forbidden, code, message);
+
     public static ObjectResult NotFound(string code, string message) =>
         Create(StatusCodes.Status404NotFound, code, message);
 
