@@ -1,0 +1,73 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="UChat.App.Views.SettingsView" Background="{DynamicResource AppBackgroundBrush}">
+  <Grid RowDefinitions="37,*" Background="{DynamicResource AppBackgroundBrush}">
+    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+      <Button x:Name="BackButton" Classes="back-link" HorizontalAlignment="Left" Margin="24,0">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <Path Data="{StaticResource BackIcon}" Width="14" Height="14" Stroke="{DynamicResource IconBrush}" StrokeThickness="1.8" Stretch="Uniform" />
+          <TextBlock Text="back to chats" />
+        </StackPanel>
+      </Button>
+    </Border>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Width="680" Margin="24,34" Spacing="24" HorizontalAlignment="Center">
+        <StackPanel Spacing="8">
+          <TextBlock Text="settings" Classes="mono-title" FontSize="30" />
+          <TextBlock Text="personalize your workspace and manage your account." Classes="muted" FontSize="14" />
+        </StackPanel>
+        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
+          <StackPanel Spacing="14">
+            <TextBlock Text="appearance" Classes="section-title" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+              <RadioButton x:Name="LightButton" GroupName="theme" Classes="theme-option">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                  <Border Classes="theme-radio-indicator">
+                    <Ellipse Classes="theme-radio-dot" />
+                  </Border>
+                  <TextBlock Text="light" Classes="theme-option-label" />
+                </StackPanel>
+              </RadioButton>
+              <RadioButton x:Name="DarkButton" Grid.Column="1" GroupName="theme" Classes="theme-option">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                  <Border Classes="theme-radio-indicator">
+                    <Ellipse Classes="theme-radio-dot" />
+                  </Border>
+                  <TextBlock Text="warm dark" Classes="theme-option-label" />
+                </StackPanel>
+              </RadioButton>
+            </Grid>
+          </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
+          <StackPanel Spacing="14">
+            <TextBlock Text="account" Classes="section-title" />
+            <Grid ColumnDefinitions="44,*,Auto" ColumnSpacing="12">
+              <Border x:Name="AccountAvatar" Grid.Column="0" Classes="avatar" Width="44" Height="44" Background="Transparent" ClipToBounds="True">
+                <Grid>
+                  <Border x:Name="AccountAvatarColorFill" CornerRadius="9999" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                  <TextBlock x:Name="AccountAvatarText" Classes="avatar-letter account-avatar-letter" />
+                  <Image x:Name="AccountAvatarImage" IsVisible="False" Stretch="UniformToFill" />
+                </Grid>
+              </Border>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                <TextBlock x:Name="AccountDisplayName" Classes="account-name" />
+                <TextBlock x:Name="AccountUsername" Classes="muted" FontSize="12" />
+              </StackPanel>
+              <Button x:Name="ProfileButton" Grid.Column="2" Content="view profile" Classes="secondary-btn" VerticalAlignment="Center" />
+            </Grid>
+            <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,2" />
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <Path Data="{StaticResource MonitorIcon}" Width="16" Height="16" Stroke="{DynamicResource IconBrush}" StrokeThickness="1.6" Stretch="Uniform" />
+              <TextBlock Text="current session" Classes="muted" FontSize="12" />
+            </StackPanel>
+            <Button x:Name="LogoutButton" Classes="logout-btn" HorizontalAlignment="Left">
+              <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <Path Data="{StaticResource LogoutIcon}" Width="16" Height="16" Stroke="{DynamicResource LogoutTextBrush}" StrokeThickness="1.7" Stretch="Uniform" />
+                <TextBlock Text="log out" Foreground="{DynamicResource LogoutTextBrush}" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

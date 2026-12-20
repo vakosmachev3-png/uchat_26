@@ -1,6 +1,7 @@
+using System;
 using Avalonia;
 
-namespace UChat.Desktop;
+namespace UChat.App;
 
 internal static class Program
 {

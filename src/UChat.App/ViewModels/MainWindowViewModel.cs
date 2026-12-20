@@ -1,47 +1,95 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Runtime.CompilerServices;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using UChat.Desktop.Services;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using UChat.Protocol.Client;
 using UChat.Protocol.Contracts;
+using UChat.Protocol.SignalR;
 
-namespace UChat.Desktop.ViewModels;
+namespace UChat.App.ViewModels;
 
-public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
+public sealed class MainWindowViewModel : ObservableObject, IDisposable
 {
-    private readonly IUChatApiClient _api;
+    private readonly ApiClient _api;
+    private readonly SignalRClient _signalR;
+    private readonly LocalAccountStore _accountStore = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
-    private CancellationTokenSource _refreshLoopCts = new();
-    private AuthResponse? _session;
-    private IReadOnlyList<string> _users = [];
-    private string? _currentPeer;
-    private IReadOnlyList<ChatMessage> _messages = [];
-    private string _status = "";
-    private bool _connected = true;
+    private CancellationTokenSource _sessionCts = new();
 
-    public MainWindowViewModel(IUChatApiClient api)
+    private AuthResponse? _session;
+    private IReadOnlyList<UserDto> _users = [];
+    private IReadOnlyList<UserDto> _recentUsers = [];
+    private IReadOnlyList<string> _pinnedUsers = [];
+    private UserProfileDto? _myProfile;
+    private string? _currentPeer;
+    private IReadOnlyList<MessageDto> _messages = [];
+    private string _status = "";
+    private string _operationMessage = "";
+    private bool _connected;
+    private bool _isBusy;
+    private int _busyCount;
+    private int _reconnectStarted;
+
+    public event Action<string, string>? ErrorOccurred;
+
+    public MainWindowViewModel(ApiClient api, SignalRClient signalR)
     {
         _api = api;
+        _signalR = signalR;
+
+        _signalR.MessageReceived += OnMessageReceived;
+        _signalR.MessageUpdated += OnMessageUpdated;
+        _signalR.MessageDeleted += OnMessageDeleted;
+
+        _signalR.Reconnecting += _ =>
+            Dispatcher.UIThread.Post(() => SetStatus("Reconnecting…", connected: false));
+
+        _signalR.Reconnected += _ =>
+            Dispatcher.UIThread.Post(async () =>
+            {
+                SetStatus("Connected", connected: true);
+                if (CurrentPeer is { } peer)
+                    await LoadConversationAsync(peer);
+            });
+
+        _signalR.Closed += exception => Dispatcher.UIThread.Post(() =>
+        {
+            SetStatus("Connection lost. Retrying…", connected: false);
+            if (_session is not null)
+                _ = ReconnectUntilConnectedAsync(_sessionCts.Token);
+        });
     }
 
-    public event PropertyChangedEventHandler? PropertyChanged;
-
-    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-
-    public string ServerAddress => _api.ServerAddress;
     public string Username => _session?.Username ?? "";
 
-    public IReadOnlyList<string> Users
+    public IReadOnlyList<UserDto> Users
     {
         get => _users;
         private set
         {
-            _users = value;
-            OnPropertyChanged();
+            SetProperty(ref _users, value);
         }
+    }
+
+    public IReadOnlyList<UserDto> RecentUsers
+    {
+        get => _recentUsers;
+        private set => SetProperty(ref _recentUsers, value);
+    }
+
+    public IReadOnlyList<string> PinnedUsers
+    {
+        get => _pinnedUsers;
+        private set => SetProperty(ref _pinnedUsers, value);
+    }
+
+    public UserProfileDto? MyProfile
+    {
+        get => _myProfile;
+        private set => SetProperty(ref _myProfile, value);
     }
 
     public string? CurrentPeer
@@ -49,18 +97,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         get => _currentPeer;
         private set
         {
-            _currentPeer = value;
-            OnPropertyChanged();
+            SetProperty(ref _currentPeer, value);
         }
     }
 
-    public IReadOnlyList<ChatMessage> Messages
+    public IReadOnlyList<MessageDto> Messages
     {
         get => _messages;
         private set
         {
-            _messages = value;
-            OnPropertyChanged();
+            SetProperty(ref _messages, value);
         }
     }
 
@@ -69,9 +115,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         get => _status;
         private set
         {
-            _status = value;
-            OnPropertyChanged();
+            SetProperty(ref _status, value);
         }
+    }
+
+    public string OperationMessage
+    {
+        get => _operationMessage;
+        private set => SetProperty(ref _operationMessage, value);
     }
 
     public bool Connected
@@ -79,26 +130,53 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         get => _connected;
         private set
         {
-            _connected = value;
-            OnPropertyChanged();
+            SetProperty(ref _connected, value);
         }
+    }
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => SetProperty(ref _isBusy, value);
     }
 
     public event Action? Authenticated;
     public event Action? LoggedOut;
 
-    public Task<AuthResponse> AuthenticateAsync(CredentialsRequest credentials, bool register) =>
-        register ? _api.SignUpAsync(credentials, _lifetimeCts.Token) : _api.LoginAsync(credentials, _lifetimeCts.Token);
+    public async Task<AuthResponse> AuthenticateAsync(string username, string password, bool register)
+    {
+        var session = register
+            ? await _api.RegisterAsync(new RegisterRequest(username, password), _lifetimeCts.Token)
+            : await _api.LoginAsync(new LoginRequest(username, password), _lifetimeCts.Token);
+
+        return string.IsNullOrWhiteSpace(session.Username)
+            ? session with { Username = username.Trim() }
+            : session;
+    }
 
     public async Task OpenMessengerAsync(AuthResponse session)
     {
         _session = session;
-        _refreshLoopCts.Cancel();
-        _refreshLoopCts.Dispose();
-        _refreshLoopCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _sessionCts.Cancel();
+        _sessionCts.Dispose();
+        _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+
+        LoadLocalAccountData(session.Username);
         Authenticated?.Invoke();
+        await LoadRemoteAccountDataAsync();
         await RefreshUsersAsync();
-        _ = RunPeriodicRefreshAsync(_refreshLoopCts.Token);
+
+        try
+        {
+            await _signalR.StartAsync(_sessionCts.Token);
+            SetStatus("online");
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            ReportError("failed to connect", "check that the server is running and try again.");
+            SetStatus("Failed to connect to live chat.", connected: false);
+        }
     }
 
     public async Task SelectPeerAsync(string? peer)
@@ -109,75 +187,480 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
             Messages = [];
             return;
         }
+
         await LoadConversationAsync(peer);
     }
 
     public async Task RefreshUsersAsync()
     {
         if (_session is null) return;
+
+        SetBusy(true);
         try
         {
-            var users = await _api.GetUsersAsync(_session.Token, _refreshLoopCts.Token);
+            var users = await _api.GetUsersAsync(_sessionCts.Token);
+            var otherUsers = users
+                .Where(user => !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase))
+                .DistinctBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
             var selectedPeer = CurrentPeer;
-            Users = users;
-            if (selectedPeer is null && users.Count > 0)
+            Users = otherUsers;
+
+            var recentUsers = new List<UserDto>();
+            foreach (var user in otherUsers)
             {
-                CurrentPeer = users[0];
-                await LoadConversationAsync(users[0]);
+                try
+                {
+                    var history = await _api.GetMessagesAsync(user.Username, _sessionCts.Token);
+                    if (history.Length > 0) recentUsers.Add(user);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (ApiException exception) when (!IsConnectionFailure(exception)) { }
+            }
+            RecentUsers = recentUsers;
+
+            if (selectedPeer is null && otherUsers.Length > 0)
+            {
+                CurrentPeer = otherUsers[0].Username;
+                await LoadConversationAsync(otherUsers[0].Username);
             }
             else if (CurrentPeer is { } peer)
             {
                 await LoadConversationAsync(peer);
             }
-            SetStatus(users.Count == 0 ? "Створи ще один акаунт в іншому вікні, щоб почати чат." : "● На зв’язку");
+
+            if (Connected)
+                SetStatus("online");
         }
         catch (OperationCanceledException) { }
-        catch { SetStatus("Немає з’єднання із сервером. Повторна спроба…", connected: false); }
+        catch (ApiException exception)
+        {
+            ReportError("failed to load users", exception.Message);
+            if (IsConnectionFailure(exception))
+                SetStatus("offline", connected: false);
+        }
+        catch
+        {
+            ReportError("failed to load users", "check your connection and try again.");
+            SetStatus("offline", connected: false);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    public UserDto? FindUser(string username) => Users.FirstOrDefault(user =>
+        string.Equals(user.Username, username, StringComparison.OrdinalIgnoreCase));
+
+    public Task<UserDto[]?> SearchUsersAsync(string query)
+    {
+        if (_session is null) return Task.FromResult<UserDto[]?>(null);
+        if (string.IsNullOrWhiteSpace(query)) return Task.FromResult<UserDto[]?>(Users.ToArray());
+        var matches = Users.Where(user =>
+                !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase) &&
+                (user.Username.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 (user.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                 (user.Email?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)))
+            .ToArray();
+        return Task.FromResult<UserDto[]?>(matches);
+    }
+
+    public async Task<UserProfileDto?> GetUserProfileAsync(string username)
+    {
+        if (string.Equals(username, Username, StringComparison.OrdinalIgnoreCase))
+            return MyProfile ?? new UserProfileDto(username, DisplayName: username, AvatarColor: "#D98F93");
+
+        try
+        {
+            return await _api.GetUserProfileAsync(username, _sessionCts.Token);
+        }
+        catch
+        {
+            var user = FindUser(username);
+            return user is null
+                ? null
+                : new UserProfileDto(user.Username, user.DisplayName, user.Email);
+        }
+    }
+
+    public async Task<UserProfileDto> UpdateMyProfileAsync(UpdateProfileRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var localProfile = new UserProfileDto(
+            request.Username ?? Username,
+            request.DisplayName,
+            request.Email,
+            request.Bio,
+            request.AvatarColor,
+            request.AvatarData);
+
+        MyProfile = localProfile;
+        if (_session is not null)
+            _session = _session with { Username = request.Username ?? Username };
+        SaveLocalAccountData();
+
+        try
+        {
+            var serverProfile = await _api.UpdateMyProfileAsync(request, _sessionCts.Token);
+            MyProfile = serverProfile with
+            {
+                Username = request.Username ?? serverProfile.Username,
+                DisplayName = request.DisplayName,
+                Email = request.Email,
+                Bio = request.Bio,
+                AvatarColor = request.AvatarColor,
+                AvatarData = request.AvatarData
+            };
+            if (_session is not null)
+                _session = _session with { Username = MyProfile.Username };
+            SaveLocalAccountData();
+        }
+        catch
+        {
+            // Keep the profile locally if the server does not have profile routes yet.
+        }
+
+        return MyProfile!;
+    }
+
+    public async Task SetPinnedUserAsync(string username, bool pinned)
+    {
+        var names = PinnedUsers.ToList();
+        names.RemoveAll(name => string.Equals(name, username, StringComparison.OrdinalIgnoreCase));
+        if (pinned) names.Add(username);
+        PinnedUsers = names;
+        SaveLocalAccountData();
+
+        try
+        {
+            var result = await _api.UpdatePinnedUsersAsync(
+                new UpdatePinnedUsersRequest(names.ToArray()), _sessionCts.Token);
+            PinnedUsers = result.Usernames;
+            SaveLocalAccountData();
+        }
+        catch
+        {
+            // Local account storage keeps pins available until the server route is implemented.
+        }
+    }
+
+    private void LoadLocalAccountData(string username)
+    {
+        var saved = _accountStore.Load(username);
+        PinnedUsers = saved?.PinnedUsers ?? [];
+        MyProfile = saved is null
+            ? new UserProfileDto(username, DisplayName: username, AvatarColor: "#D98F93")
+            : new UserProfileDto(saved.Username, saved.DisplayName, saved.Email, saved.Bio, saved.AvatarColor, saved.AvatarData);
+    }
+
+    private async Task LoadRemoteAccountDataAsync()
+    {
+        if (_session is null) return;
+
+        try
+        {
+            var localProfile = MyProfile;
+            var remoteProfile = await _api.GetUserProfileAsync(Username, _sessionCts.Token);
+            MyProfile = remoteProfile with
+            {
+                DisplayName = localProfile is null ? remoteProfile.DisplayName : localProfile.DisplayName,
+                Email = localProfile is null ? remoteProfile.Email : localProfile.Email,
+                Bio = localProfile is null ? remoteProfile.Bio : localProfile.Bio,
+                AvatarColor = localProfile?.AvatarColor ?? remoteProfile.AvatarColor ?? "#D98F93",
+                AvatarData = localProfile?.AvatarData ?? remoteProfile.AvatarData
+            };
+            SaveLocalAccountData();
+        }
+        catch
+        {
+            // Keep the local profile when the server does not expose profile routes yet.
+        }
+
+        try
+        {
+            var result = await _api.GetPinnedUsersAsync(_sessionCts.Token);
+            PinnedUsers = result.Usernames;
+            SaveLocalAccountData();
+        }
+        catch
+        {
+            // Keep local pins when the server does not expose the pinned-users route yet.
+        }
+    }
+
+    private void SaveLocalAccountData()
+    {
+        if (_session is null) return;
+        var profile = MyProfile;
+        _accountStore.Save(new LocalAccountData(
+            Username,
+            profile?.DisplayName,
+            profile?.Email,
+            profile?.Bio,
+            profile?.AvatarColor ?? "#D98F93",
+            profile?.AvatarData,
+            PinnedUsers.ToArray()));
     }
 
     public async Task LoadConversationAsync(string peer)
     {
         if (_session is null) return;
+
+        SetBusy(true);
         try
         {
-            var history = await _api.GetConversationAsync(_session.Token, peer, _refreshLoopCts.Token);
-            Messages = history;
+            var history = await _api.GetMessagesAsync(peer, _sessionCts.Token);
+            Messages = history
+                .Where(message => !message.IsDeleted)
+                .DistinctBy(message => message.Id)
+                .OrderBy(message => message.SentAt)
+                .ToList();
+            if (Messages.Count > 0 && FindUser(peer) is { } recentUser &&
+                !RecentUsers.Any(user => string.Equals(user.Username, peer, StringComparison.OrdinalIgnoreCase)))
+                RecentUsers = RecentUsers.Append(recentUser).ToArray();
         }
         catch (OperationCanceledException) { }
-        catch { SetStatus("Не вдалося завантажити історію.", connected: false); }
+        catch (ApiException exception)
+        {
+            ReportError("failed to load conversation", exception.Message);
+            if (IsConnectionFailure(exception)) SetStatus("offline", connected: false);
+        }
+        catch
+        {
+            ReportError("failed to load conversation", "check your connection and try again.");
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     public async Task<bool> SendMessageAsync(string text)
     {
-        if (_session is null || CurrentPeer is not { } peer) return false;
+        if (_session is null || CurrentPeer is not { } peer)
+            return false;
+
+        return await SendMessageAsync(new SendMessageRequest(peer, null, text));
+    }
+
+    public async Task<bool> SendMessageAsync(SendMessageRequest request)
+    {
+        if (_session is null || request is null)
+            return false;
+
+        SetBusy(true);
         try
         {
-            await _api.SendMessageAsync(_session.Token, peer, text, _refreshLoopCts.Token);
-            await LoadConversationAsync(peer);
+            var sent = await _api.SendMessageAsync(request, _sessionCts.Token);
+
+            AddOrUpdateMessage(sent);
+            if (CurrentPeer is { } peer && FindUser(peer) is { } recentUser &&
+                !RecentUsers.Any(user => string.Equals(user.Username, peer, StringComparison.OrdinalIgnoreCase)))
+                RecentUsers = RecentUsers.Append(recentUser).ToArray();
+            OperationMessage = "";
             return true;
         }
         catch (OperationCanceledException) { return false; }
-        catch (ApiException exception) { SetStatus(exception.Message, connected: false); return false; }
-        catch { SetStatus("Сервер недоступний. Повідомлення не надіслане.", connected: false); return false; }
+        catch (ApiException exception)
+        {
+            ReportError("failed to send message", exception.Message);
+            if (IsConnectionFailure(exception)) SetStatus("offline", connected: false);
+            return false;
+        }
+        catch
+        {
+            ReportError("failed to send message", "check your connection and try again.");
+            return false;
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
-    private async Task RunPeriodicRefreshAsync(CancellationToken cancellationToken)
+    public async Task<AttachmentDto> UploadAttachmentAsync(string fileName, string contentType, byte[] data)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
-        try { while (await timer.WaitForNextTickAsync(cancellationToken)) await RefreshUsersAsync(); }
-        catch (OperationCanceledException) { }
+        ArgumentNullException.ThrowIfNull(data);
+        try
+        {
+            using var content = new System.IO.MemoryStream(data, writable: false);
+            return await _api.UploadAttachmentAsync(fileName, contentType, content, _sessionCts.Token);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception exception)
+        {
+            ReportError("failed to attach file", exception.Message);
+            throw;
+        }
+    }
+
+    public async Task<bool> EditMessageAsync(Guid messageId, string newText)
+    {
+        if (_session is null) return false;
+
+        SetBusy(true);
+        try
+        {
+            var updated = await _api.EditMessageAsync(
+                messageId,
+                new EditMessageRequest(newText),
+                _sessionCts.Token);
+
+            AddOrUpdateMessage(updated);
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (ApiException exception)
+        {
+            ReportError("failed to edit message", exception.Message);
+            if (IsConnectionFailure(exception)) SetStatus("offline", connected: false);
+            return false;
+        }
+        catch
+        {
+            ReportError("failed to edit message", "check your connection and try again.");
+            return false;
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    public async Task<bool> DeleteMessageAsync(Guid messageId)
+    {
+        if (_session is null) return false;
+
+        SetBusy(true);
+        try
+        {
+            await _api.DeleteMessageAsync(messageId, _sessionCts.Token);
+            RemoveMessage(messageId);
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (ApiException exception)
+        {
+            ReportError("failed to delete message", exception.Message);
+            if (IsConnectionFailure(exception)) SetStatus("offline", connected: false);
+            return false;
+        }
+        catch
+        {
+            ReportError("failed to delete message", "check your connection and try again.");
+            return false;
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task ReconnectUntilConnectedAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _reconnectStarted, 1) == 1) return;
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && _session is not null)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+                    await _signalR.StartAsync(cancellationToken);
+
+                    SetStatus("online");
+                    if (CurrentPeer is { } peer)
+                        await LoadConversationAsync(peer);
+
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch
+                {
+                    SetStatus("offline", connected: false);
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _reconnectStarted, 0);
+        }
+    }
+
+    private void OnMessageReceived(MessageDto message) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsMessageForCurrentChat(message))
+                AddOrUpdateMessage(message);
+        });
+
+    private void OnMessageUpdated(MessageDto message) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsMessageForCurrentChat(message))
+                AddOrUpdateMessage(message);
+        });
+
+    private void OnMessageDeleted(MessageDeletedEvent message) =>
+        Dispatcher.UIThread.Post(() => RemoveMessage(message.Id));
+
+    private bool IsMessageForCurrentChat(MessageDto message) =>
+        CurrentPeer is { } peer &&
+        ((string.Equals(message.From, Username, StringComparison.OrdinalIgnoreCase) &&
+          string.Equals(message.To, peer, StringComparison.OrdinalIgnoreCase)) ||
+         (string.Equals(message.From, peer, StringComparison.OrdinalIgnoreCase) &&
+          string.Equals(message.To, Username, StringComparison.OrdinalIgnoreCase)));
+
+    private void AddOrUpdateMessage(MessageDto message)
+    {
+        var messages = Messages.ToList();
+        var index = messages.FindIndex(item => item.Id == message.Id);
+
+        if (index >= 0)
+            messages[index] = message;
+        else
+            messages.Add(message);
+
+        Messages = messages.OrderBy(item => item.SentAt).ToList();
+    }
+
+    private void RemoveMessage(Guid id)
+    {
+        Messages = Messages.Where(message => message.Id != id).ToList();
     }
 
     public async Task SignOutAsync()
     {
-        _refreshLoopCts.Cancel();
+        _sessionCts.Cancel();
+        try
+        {
+            await _signalR.StopAsync();
+        }
+        catch { }
+
         if (_session is not null)
         {
-            try { await _api.LogoutAsync(_session.Token); } catch { }
+            try
+            {
+                await _api.LogoutAsync();
+            }
+            catch (Exception exception)
+            {
+                if (exception is not OperationCanceledException)
+                    ReportError("failed to log out", exception.Message);
+            }
         }
+
         _session = null;
         CurrentPeer = null;
         Users = [];
+        RecentUsers = [];
         Messages = [];
         LoggedOut?.Invoke();
     }
@@ -186,13 +669,38 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     {
         Status = message;
         Connected = connected;
+        if (connected) OperationMessage = "";
+    }
+
+    private void ReportError(string title, string message)
+    {
+        OperationMessage = message;
+        ErrorOccurred?.Invoke(title, message);
+    }
+
+    private static bool IsConnectionFailure(ApiException exception) =>
+        exception.Code is "server_unavailable" or "timeout";
+
+    private void SetBusy(bool busy)
+    {
+        var count = busy
+            ? Interlocked.Increment(ref _busyCount)
+            : Interlocked.Decrement(ref _busyCount);
+
+        if (count < 0)
+        {
+            Interlocked.Exchange(ref _busyCount, 0);
+            count = 0;
+        }
+
+        IsBusy = count > 0;
     }
 
     public void Dispose()
     {
         _lifetimeCts.Cancel();
-        _refreshLoopCts.Cancel();
-        _refreshLoopCts.Dispose();
+        _sessionCts.Cancel();
+        _sessionCts.Dispose();
         _lifetimeCts.Dispose();
     }
 }

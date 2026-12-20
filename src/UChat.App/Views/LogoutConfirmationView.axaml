@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:svg="clr-namespace:Avalonia.Svg.Skia;assembly=Svg.Controls.Skia.Avalonia" x:Class="UChat.App.Views.LogoutConfirmationView" Focusable="True">
+    <Grid Background="#73000000">
+        <Border Classes="logout-dialog" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <StackPanel Spacing="20">
+                <StackPanel Spacing="8">
+                    <Border Classes="logout-dialog-badge">
+                        <svg:Svg Path="/Assets/Icons/log-out.svg" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="log out of uchat?" Classes="logout-dialog-title" />
+                    <TextBlock Text="you’ll need to log in again to access your chats." Classes="logout-dialog-message" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <Button Content="cancel" Classes="secondary-btn logout-dialog-button" Click="OnCancelClick" />
+                    <Button Content="log out" Classes="primary-btn logout-dialog-button" Click="OnConfirmClick" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

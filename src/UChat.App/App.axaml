@@ -1,8 +1,97 @@
-<Application xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="UChat.Desktop.App">
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:fluent="using:Avalonia.Themes.Fluent2" x:Class="UChat.App.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <SolidColorBrush x:Key="AccentBrush" Color="#FFCDCD" />
+      <SolidColorBrush x:Key="AccentHoverBrush" Color="#F5B8B8" />
+      <SolidColorBrush x:Key="AccentPressedBrush" Color="#E6A3A3" />
+      <SolidColorBrush x:Key="AvatarRoseBrush" Color="#FFCDCD" />
+      <SolidColorBrush x:Key="AvatarSageBrush" Color="#CFDECE" />
+      <SolidColorBrush x:Key="AvatarMistBrush" Color="#CDDDE8" />
+      <SolidColorBrush x:Key="AvatarLilacBrush" Color="#DBD2E8" />
+      <SolidColorBrush x:Key="AvatarSandBrush" Color="#E8D6C2" />
+      <SolidColorBrush x:Key="PinIconBrush" Color="#874A52" />
+      <StreamGeometry x:Key="SearchIcon">M10.0335 5.42912C10.0335 6.65022 9.54845 7.82131 8.685 8.68476C7.82155 9.5482 6.65046 10.0333 5.42936 10.0333C4.20826 10.0333 3.03717 9.5482 2.17372 8.68476C1.31028 7.82131 0.825195 6.65022 0.825195 5.42912C0.825195 4.20802 1.31028 3.03693 2.17372 2.17348C3.03717 1.31003 4.20826 0.824951 5.42936 0.824951C6.65046 0.824951 7.82155 1.31003 8.685 2.17348C9.54845 3.03693 10.0335 4.20802 10.0335 5.42912ZM8.97103 8.97078L12.8669 12.8666</StreamGeometry>
+      <StreamGeometry x:Key="PinIcon">M7.8501 0.850098L10.7668 3.76676L9.01676 4.3501L7.26676 6.68343V9.01676L6.1001 10.1834L1.43343 5.51676L2.6001 4.3501H4.93343L7.26676 2.6001L7.8501 0.850098ZM3.76676 7.8501L0.850098 10.7668</StreamGeometry>
+      <StreamGeometry x:Key="SendIcon">M7.2002 8.61662L0.825195 5.78328L14.9919 0.824951L10.0335 14.9916L7.2002 8.61662ZM14.9919 0.824951L7.2002 8.61662</StreamGeometry>
+      <StreamGeometry x:Key="AttachmentIcon">M5.2 12.8L12.1 5.9A3.1 3.1 0 0 0 7.7 1.5L1.7 7.5A4.4 4.4 0 0 0 7.9 13.7L13.5 8.1</StreamGeometry>
+      <StreamGeometry x:Key="EmojiIcon">M8 15A7 7 0 1 0 8 1A7 7 0 0 0 8 15ZM5.3 6H5.4M10.6 6H10.7M5 9.2C5.7 10.3 6.8 11 8 11C9.2 11 10.3 10.3 11 9.2</StreamGeometry>
+      <StreamGeometry x:Key="EditIcon">M7.30046 2.51892L9.96712 5.18559M0.633789 11.8523L3.63379 11.1856L10.9671 3.85225C11.3207 3.49863 11.5194 3.01902 11.5194 2.51892C11.5194 2.01882 11.3207 1.53921 10.9671 1.18559C10.6135 0.831964 10.1339 0.633301 9.63379 0.633301C9.13369 0.633301 8.65408 0.831964 8.30046 1.18559L0.967122 8.51892L0.633789 11.8523Z</StreamGeometry>
+      <StreamGeometry x:Key="DeleteIcon">M0.633789 2.6333H12.6338M11.3005 2.6333V11.9666C11.3005 12.1434 11.2302 12.313 11.1052 12.438C10.9802 12.5631 10.8106 12.6333 10.6338 12.6333H2.63379C2.45698 12.6333 2.28741 12.5631 2.16238 12.438C2.03736 12.313 1.96712 12.1434 1.96712 11.9666V2.6333M3.96712 2.6333V1.29997C3.96712 1.12316 4.03736 0.953587 4.16238 0.828563C4.28741 0.703539 4.45698 0.633301 4.63379 0.633301H8.63379C8.8106 0.633301 8.98017 0.703539 9.10519 0.828563C9.23022 0.953587 9.30046 1.12316 9.30046 1.29997V2.6333M5.30046 5.96663V9.96663M7.96712 5.96663V9.96663</StreamGeometry>
+      <StreamGeometry x:Key="SettingsIcon">M6.74186 0.824951L6.15853 2.90828L4.49186 3.65828L2.49186 2.90828L0.825195 5.82495L2.3252 7.32495V9.32495L0.825195 10.825L2.49186 13.7416L4.49186 12.9916L6.15853 13.7416L6.74186 15.825H10.0752L10.6585 13.7416L12.3252 12.9916L14.3252 13.7416L15.9919 10.825L14.4919 9.32495V7.32495L15.9919 5.82495L14.3252 2.90828L12.3252 3.65828L10.6585 2.90828L10.0752 0.824951H6.74186ZM10.9085 8.32495C10.9085 8.98799 10.6451 9.62388 10.1763 10.0927C9.70746 10.5616 9.07157 10.825 8.40853 10.825C7.74549 10.825 7.1096 10.5616 6.64076 10.0927C6.17192 9.62388 5.90853 8.98799 5.90853 8.32495C5.90853 7.66191 6.17192 7.02602 6.64076 6.55718C7.1096 6.08834 7.74549 5.82495 8.40853 5.82495C9.07157 5.82495 9.70746 6.08834 10.1763 6.55718C10.6451 7.02602 10.9085 7.66191 10.9085 8.32495Z</StreamGeometry>
+      <StreamGeometry x:Key="LogoutIcon">M6.09961 3.8501L9.84961 7.6001L6.09961 11.3501M9.84961 7.6001H0.849609M8.34961 0.850098H12.8496C13.2474 0.850098 13.629 1.00813 13.9103 1.28944C14.1916 1.57074 14.3496 1.95227 14.3496 2.3501V12.8501C14.3496 13.2479 14.1916 13.6295 13.9103 13.9108C13.629 14.1921 13.2474 14.3501 12.8496 14.3501H8.34961</StreamGeometry>
+      <StreamGeometry x:Key="ChevronDownIcon">M0.825195 0.824951L4.5752 4.57495L8.3252 0.824951</StreamGeometry>
+      <StreamGeometry x:Key="BackIcon">M11.4919 5.49162H0.825195M5.49186 0.824951L0.825195 5.49162L5.49186 10.1583</StreamGeometry>
+      <StreamGeometry x:Key="MonitorIcon">M4.15853 12.1585H9.49186M6.8252 9.49186V12.1585M0.825195 0.825195H12.8252V9.49186H0.825195V0.825195Z</StreamGeometry>
+      <StreamGeometry x:Key="ProfileIcon">M20 21V19A4 4 0 0 0 16 15H8A4 4 0 0 0 4 19V21M16 7A4 4 0 1 1 8 7A4 4 0 0 1 16 7Z</StreamGeometry>
+
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#FAF6F0" />
+          <SolidColorBrush x:Key="SidebarBrush" Color="#F3ECE2" />
+          <SolidColorBrush x:Key="PanelBrush" Color="#F3ECE2" />
+          <SolidColorBrush x:Key="ElevatedBrush" Color="#FCF9F5" />
+          <SolidColorBrush x:Key="SubtleBrush" Color="#EAE1D5" />
+          <SolidColorBrush x:Key="SelectedContactBrush" Color="#FFECEC" />
+          <SolidColorBrush x:Key="AuthSwitchHoverBrush" Color="#EAE1D5" />
+          <SolidColorBrush x:Key="TextBrush" Color="#1F1A18" />
+          <SolidColorBrush x:Key="AvatarInitialBrush" Color="#3A2929" />
+          <SolidColorBrush x:Key="LogoutFillBrush" Color="#FDECEC" />
+          <SolidColorBrush x:Key="LogoutTextBrush" Color="#B42318" />
+          <SolidColorBrush x:Key="LogoutBorderBrush" Color="#F5B5B5" />
+          <SolidColorBrush x:Key="UserNameBrush" Color="#1F1A18" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#665C57" />
+          <SolidColorBrush x:Key="BorderBrush" Color="#DDD2C5" />
+          <SolidColorBrush x:Key="FocusBorderBrush" Color="#845359" />
+          <SolidColorBrush x:Key="AccentTextBrush" Color="#1F1A18" />
+          <SolidColorBrush x:Key="AccentMarkBrush" Color="#874A52" />
+          <SolidColorBrush x:Key="IconBrush" Color="#1F1A18" />
+          <SolidColorBrush x:Key="BubblePeerBrush" Color="#F3ECE2" />
+          <SolidColorBrush x:Key="BubbleMineBrush" Color="#FFECEC" />
+          <SolidColorBrush x:Key="ErrorBrush" Color="#B42318" />
+          <SolidColorBrush x:Key="ErrorFillBrush" Color="#FDECEC" />
+          <SolidColorBrush x:Key="ErrorBorderBrush" Color="#F5B5B5" />
+          <SolidColorBrush x:Key="StatusOkBrush" Color="#166534" />
+          <SolidColorBrush x:Key="StatusOnlineBrush" Color="#207556" />
+          <SolidColorBrush x:Key="StatusWarnBrush" Color="#B42318" />
+          <SolidColorBrush x:Key="SuccessFillBrush" Color="#EEF8F1" />
+          <SolidColorBrush x:Key="SuccessTextBrush" Color="#166534" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#161312" />
+          <SolidColorBrush x:Key="SidebarBrush" Color="#1E1A18" />
+          <SolidColorBrush x:Key="PanelBrush" Color="#1E1A18" />
+          <SolidColorBrush x:Key="ElevatedBrush" Color="#26211F" />
+          <SolidColorBrush x:Key="SubtleBrush" Color="#3A322F" />
+          <SolidColorBrush x:Key="SelectedContactBrush" Color="#382827" />
+          <SolidColorBrush x:Key="AuthSwitchHoverBrush" Color="#3A322F" />
+          <SolidColorBrush x:Key="TextBrush" Color="#F5EFEA" />
+          <SolidColorBrush x:Key="AvatarInitialBrush" Color="#3A2929" />
+          <SolidColorBrush x:Key="LogoutFillBrush" Color="#3B161A" />
+          <SolidColorBrush x:Key="LogoutTextBrush" Color="#FCA5A5" />
+          <SolidColorBrush x:Key="LogoutBorderBrush" Color="#7F1D1D" />
+          <SolidColorBrush x:Key="UserNameBrush" Color="#FFCDCD" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#B8ABA4" />
+          <SolidColorBrush x:Key="BorderBrush" Color="#3A322F" />
+          <SolidColorBrush x:Key="FocusBorderBrush" Color="#FFCDCD" />
+          <SolidColorBrush x:Key="AccentTextBrush" Color="#161312" />
+          <SolidColorBrush x:Key="AccentMarkBrush" Color="#FFCDCD" />
+          <SolidColorBrush x:Key="IconBrush" Color="#B8ABA4" />
+          <SolidColorBrush x:Key="BubblePeerBrush" Color="#1E1A18" />
+          <SolidColorBrush x:Key="BubbleMineBrush" Color="#382827" />
+          <SolidColorBrush x:Key="ErrorBrush" Color="#FCA5A5" />
+          <SolidColorBrush x:Key="ErrorFillBrush" Color="#3B161A" />
+          <SolidColorBrush x:Key="ErrorBorderBrush" Color="#7F1D1D" />
+          <SolidColorBrush x:Key="StatusOkBrush" Color="#86EFAC" />
+          <SolidColorBrush x:Key="StatusOnlineBrush" Color="#7AD7A7" />
+          <SolidColorBrush x:Key="StatusWarnBrush" Color="#FCA5A5" />
+          <SolidColorBrush x:Key="SuccessFillBrush" Color="#1C2A20" />
+          <SolidColorBrush x:Key="SuccessTextBrush" Color="#86EFAC" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
   <Application.Styles>
-    <FluentTheme />
+    <fluent:Fluent2Theme />
     <StyleInclude Source="/Styles/UChatStyles.axaml" />
   </Application.Styles>
 </Application>

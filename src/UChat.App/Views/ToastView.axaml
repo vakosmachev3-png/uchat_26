@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="UChat.App.Views.ToastView" Opacity="0">
+    <UserControl.Transitions>
+        <Transitions>
+            <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+        </Transitions>
+    </UserControl.Transitions>
+    <Border Classes="error-toast">
+        <Grid ColumnDefinitions="32,*,28" ColumnSpacing="12" VerticalAlignment="Top">
+            <Border Grid.Column="0" Classes="toast-alert-badge">
+                <Grid x:Name="AlertIconHost" />
+            </Border>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock x:Name="TitleText" Classes="toast-title" />
+                <TextBlock x:Name="MessageText" Classes="toast-message" TextWrapping="Wrap" />
+                <Button x:Name="RetryButton" Content="retry" Classes="toast-retry" IsVisible="False" />
+            </StackPanel>
+            <Button x:Name="DismissButton" Grid.Column="2" Classes="toast-close" HorizontalAlignment="Right" VerticalAlignment="Top" />
+        </Grid>
+    </Border>
+</UserControl>

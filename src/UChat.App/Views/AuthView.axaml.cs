@@ -2,20 +2,21 @@ using System;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
-using UChat.Desktop.Services;
+using UChat.Protocol.Client;
 using UChat.Protocol.Contracts;
 
-namespace UChat.Desktop.Views;
+namespace UChat.App.Views;
 
 /// <summary>Authentication screen. It raises credentials and delegates all auth work to the window/API layer.</summary>
 public sealed partial class AuthView : UserControl
 {
     public AuthView() => InitializeComponent();
 
-    private readonly Func<CredentialsRequest, bool, Task<AuthResponse>> _submit = null!;
+    private readonly Func<string, string, bool, Task<AuthResponse>> _submit = null!;
     private bool _registerMode;
+    public event Action<string, string>? ErrorOccurred;
 
-    public AuthView(Func<CredentialsRequest, bool, Task<AuthResponse>> submit)
+    public AuthView(Func<string, string, bool, Task<AuthResponse>> submit)
     {
         InitializeComponent();
         _submit = submit;
@@ -38,8 +39,13 @@ public sealed partial class AuthView : UserControl
 
     private void RefreshModeLabels()
     {
-        SubmitButton.Content = _registerMode ? "Зареєструватися" : "Увійти";
-        ToggleButton.Content = _registerMode ? "Уже є акаунт? Увійти" : "Створити новий акаунт";
+        HeaderTitle.Text = _registerMode ? "sign up" : "sign in";
+        HeaderSubtitle.Text = _registerMode
+            ? "create an account to start chatting."
+            : "log in to pick up your conversations.";
+        SubmitButton.Content = _registerMode ? "sign up" : "log in";
+        ModePrompt.Text = _registerMode ? "already have an account?" : "new to uchat?";
+        ToggleButton.Content = _registerMode ? "log in" : "sign up";
     }
 
     private void SetControlsEnabled(bool enabled)
@@ -54,9 +60,9 @@ public sealed partial class AuthView : UserControl
     {
         var lower = message.ToLowerInvariant();
         if (lower.Contains("already taken") || lower.Contains("already exists") || lower.Contains("exists"))
-            return "Користувач із таким ім’ям уже існує.";
+            return "A user with this username already exists.";
         if (lower.Contains("invalid username or password") || lower.Contains("invalid credentials"))
-            return "Невірне ім’я користувача або пароль.";
+            return "Invalid username or password.";
         return message;
     }
 
@@ -71,34 +77,44 @@ public sealed partial class AuthView : UserControl
 
         if (emptyUser && emptyPass)
         {
-            ErrorText.Text = "Введіть ім’я користувача і пароль.";
+            ShowError("enter a username and password.");
             return;
         }
 
         if (emptyUser)
         {
-            ErrorText.Text = "Введіть ім’я користувача.";
+            ShowError("enter a username.");
             return;
         }
 
         if (emptyPass)
         {
-            ErrorText.Text = "Введіть пароль.";
+            ShowError("enter a password.");
             return;
         }
 
         if (_registerMode && password.Length < 8)
         {
-            ErrorText.Text = "Пароль має містити щонайменше 8 символів.";
+            ShowError("password must be at least 8 characters long.");
             return;
         }
 
         SetControlsEnabled(false);
-        try { Authenticated?.Invoke(await _submit(new CredentialsRequest(username, password), _registerMode)); }
-        catch (ApiException ex) { ErrorText.Text = FormatAuthErrorMessage(ex.Message); }
-        catch (Exception ex) { ErrorText.Text = $"Сервер недоступний: {ex.Message}"; }
+        try
+        {
+            var session = await _submit(username, password, _registerMode);
+            Authenticated?.Invoke(session);
+        }
+        catch (ApiException ex) { ShowError(FormatAuthErrorMessage(ex.Message)); }
+        catch (Exception ex) { ShowError($"server unavailable: {ex.Message}"); }
         finally { SetControlsEnabled(true); }
     }
 
     public event Action<AuthResponse>? Authenticated;
+
+    private void ShowError(string message)
+    {
+        ErrorText.Text = message;
+        ErrorOccurred?.Invoke(_registerMode ? "failed to sign up" : "failed to log in", message);
+    }
 }

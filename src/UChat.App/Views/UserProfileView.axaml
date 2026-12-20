@@ -1,0 +1,48 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="UChat.App.Views.UserProfileView" Background="{DynamicResource AppBackgroundBrush}">
+    <Grid RowDefinitions="37,*" Background="{DynamicResource AppBackgroundBrush}">
+        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <Button x:Name="BackButton" Classes="back-link" HorizontalAlignment="Left" Margin="24,0">
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Path Data="{StaticResource BackIcon}" Width="14" Height="14" Stroke="{DynamicResource IconBrush}" StrokeThickness="1.8" Stretch="Uniform" />
+                    <TextBlock x:Name="BackLabel" Text="back to chats" />
+                </StackPanel>
+            </Button>
+        </Border>
+        <StackPanel Grid.Row="1" Width="560" Margin="24,42" Spacing="22" HorizontalAlignment="Center">
+            <StackPanel Spacing="8">
+                <TextBlock x:Name="ProfileTitle" Text="profile" Classes="mono-title" FontSize="30" />
+                <TextBlock x:Name="ProfileSubtitle" Text="this is how others see you in uchat." Classes="muted" FontSize="14" IsVisible="False" />
+            </StackPanel>
+            <Border Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="22">
+                <StackPanel Spacing="20">
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <Border x:Name="AvatarFrame" Classes="avatar" Width="64" Height="64" Background="Transparent" ClipToBounds="True">
+                            <Grid>
+                                <Border x:Name="AvatarColorFill" CornerRadius="9999" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                <TextBlock x:Name="AvatarText" Classes="avatar-letter" FontSize="20" />
+                                <Image x:Name="AvatarImage" IsVisible="False" Stretch="UniformToFill" />
+                            </Grid>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center" Spacing="5">
+                            <TextBlock x:Name="DisplayNameText" Classes="peer-name" FontSize="18" />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel x:Name="AboutSection" Spacing="6">
+                        <TextBlock Text="about" Classes="section-title" />
+                        <TextBlock x:Name="BioText" Text="—" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel x:Name="AccountDetailsPanel" Spacing="6">
+                        <TextBlock Text="username" Classes="section-title" />
+                        <TextBlock x:Name="UsernameText" />
+                    </StackPanel>
+                    <Button x:Name="EditButton" Content="edit profile" Classes="primary-btn" HorizontalAlignment="Left" Padding="16,9" />
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="account details" Classes="section-title" />
+                        <TextBlock x:Name="EmailLabel" Text="email" Classes="muted" FontSize="12" />
+                        <TextBlock x:Name="EmailText" Text="—" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>
