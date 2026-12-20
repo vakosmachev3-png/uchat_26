@@ -1,6 +1,7 @@
 using UChat.Server.Auth;
 using UChat.Server.Extensions;
 using UChat.Server.Routing;
+using UChat.Data;
 
 var portArg = Environment.GetEnvironmentVariable("UCHAT_PORT")
     ?? (args is [var arg] ? arg : null);
@@ -22,6 +23,8 @@ builder.Host.UseDefaultServiceProvider(options =>
 builder.Services.AddUChatServer();
 
 var app = builder.Build();
+
+await app.Services.GetRequiredService<SqliteChatRepository>().InitializeAsync();
 
 app.Urls.Clear();
 app.Urls.Add($"http://0.0.0.0:{port}");
