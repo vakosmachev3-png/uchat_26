@@ -194,7 +194,7 @@ namespace UChat.Data
                 data.SenderId,
                 data.RecipientId,
                 data.SentAt,
-                data.Content,
+                data.Content ?? string.Empty,
                 data.IsEdited,
                 data.EditedAt,
                 data.AttachmentUrl is null

@@ -6,7 +6,7 @@ namespace UChat.Data
     Guid From,
     Guid To,
     DateTimeOffset SentAt,
-    string? Text = null,
+    string Text = "",
     bool IsEdited = false,
     DateTimeOffset? EditedAt = null,
     StoredAttachment? Attachment = null,

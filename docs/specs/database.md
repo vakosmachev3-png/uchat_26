@@ -11,7 +11,8 @@ This living specification defines the EF Core SQLite storage configuration, sche
 * **Data Directory:** `data/` in the repository root, overridable via `UCHAT_DATA`. `UCHAT_DATA` is a **directory**, not a file path. It contains:
   * `uchat.db` — the SQLite database.
   * `uploads/` — the files attached to messages.
-* **Startup Lifecycle:** `SqliteChatRepository.InitializeAsync()` creates the data directory if missing and applies pending EF Core migrations (`db.Database.MigrateAsync()`). The server must call it on boot.
+  * `UChatConfig` in `UChat.Security` also accepts a path ending in `.db`, and the `UChat:DataPath` setting. `UChat.Data` supports neither yet: it would create a directory with that name, or ignore the setting. Until the two are aligned, set `UCHAT_DATA` to a directory.
+* **Startup Lifecycle:** `SqliteChatRepository.InitializeAsync()` creates the data directory if missing and applies pending EF Core migrations (`db.Database.MigrateAsync()`). `UChat.Server` calls it on boot.
 * **Required Connection Pragmas** (set on every connection by `SqlitePragmaInterceptor`):
   * `PRAGMA foreign_keys = ON;` — Enforces referential integrity between `Users`, `Messages` and `MessageReactions`.
   * `PRAGMA journal_mode = WAL;` — Enables concurrent reads while Kestrel writes incoming messages.
@@ -38,7 +39,7 @@ The avatar fields match `UserProfileDto` and `UpdateProfileRequest` in the [prot
 * `Id` (`Guid`, Primary Key)
 * `SenderId` (`FK -> Users.Id`, Indexed, Not Null)
 * `RecipientId` (`FK -> Users.Id`, Indexed, Not Null)
-* `Content` (`string`, optional — empty for messages that contain only a file)
+* `Content` (`string`, optional — `NULL` for messages that contain only a file)
 * `SentAt` (`DateTimeOffset`, Indexed, Not Null)
 * `IsEdited` (`bool`, Not Null)
 * `EditedAt` (`DateTimeOffset`, optional)
@@ -124,7 +125,7 @@ Backups contain private messages and password hashes: keep them outside the repo
 * `From` (`Guid`)
 * `To` (`Guid`)
 * `SentAt` (`DateTimeOffset`)
-* `Text` (`string?`)
+* `Text` (`string` — an empty string for messages that contain only a file, never `null`)
 * `IsEdited` (`bool`)
 * `EditedAt` (`DateTimeOffset?`)
 * `Attachment` (`StoredAttachment?`)
@@ -237,3 +238,33 @@ This part demonstrates interfaces and their methods. All of the methods shown he
 * `CreateBackupAsync`
   - parameters: `string` - `destinationDirectory`, `CancellationToken`
   - returns: `string` - path of the created archive
+
+---
+
+## 7. Persistence Tests
+
+All tests are in `tests/UChat.Tests/Data`. Each one uses its own temporary data directory, never `data/`.
+
+| Tests | What they cover |
+| :--- | :--- |
+| `AccountTests`, `MessageTests`, `ProfileTests`, `ReactionAndAttachmentTests` | Repository methods and database constraints |
+| `AttachmentStorageTests`, `AttachmentLifecycleTests` | File limits, download access, deletion, backups |
+| `StartupTests`, `PersistenceTests` | Migrations, schema, reopening the database |
+| `PersistenceE2ETests` | The real server on SQLite, started through `WebApplicationFactory` |
+
+### End-to-end scenarios (`PersistenceE2ETests`)
+
+`E2eServer` starts the real server. To prove that data is on disk, each test stops the server and starts a new one on the same data directory before checking the result.
+* **Avatar:** `AvatarColor` and `AvatarData` survive a restart, and stay empty after being removed.
+* **Reactions:** added and removed reactions survive a restart, and deleting the message over HTTP removes its reactions.
+* **Attachments:** the name, type, size and exact content of a binary and a text file survive a restart. The sender and recipient can read the file, another user cannot. A message with only a file arrives over HTTP with empty text. Only the sender can delete the message over HTTP, which also deletes the file.
+
+Registration, login, and sending, reading and deleting messages go over HTTP through `ApiClient`. The server has no endpoints yet for profiles, reactions and attachments, so these steps call the repositories of the running server and `AttachmentStorage` directly. Switch them to HTTP once the endpoints exist.
+
+### QA gate
+
+Before merging into `development`, this must pass on the PR branch:
+
+```bash
+dotnet test uchat.slnx --filter "FullyQualifiedName~PersistenceE2ETests"
+```

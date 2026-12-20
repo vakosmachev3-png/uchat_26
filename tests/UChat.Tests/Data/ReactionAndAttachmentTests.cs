@@ -53,18 +53,18 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     [Theory]
     [InlineData(null)]
     [InlineData("   ")]
-    public async Task AddMessage_AttachmentWithoutText_StoresNullText(string? text)
+    public async Task AddMessage_AttachmentWithoutText_ReturnsEmptyText(string? text)
     {
         var ct = TestContext.Current.CancellationToken;
 
         var created = await Messages.AddMessageAsync(_alice.Id, _bob.Id, text, Photo, ct);
 
         Assert.NotNull(created);
-        Assert.Null(created.Text);
+        Assert.Equal("", created.Text);
         Assert.Equal(Photo, created.Attachment);
         var fetched = await Messages.GetMessageAsync(created.Id, ct);
         Assert.NotNull(fetched);
-        Assert.Null(fetched.Text);
+        Assert.Equal("", fetched.Text);
         Assert.Equal(Photo, fetched.Attachment);
     }
 
