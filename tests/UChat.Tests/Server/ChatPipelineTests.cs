@@ -14,6 +14,7 @@ using UChat.Server.Realtime;
 
 namespace UChat.Tests.Server;
 
+[Collection("Server")]
 public class ChatPipelineTests(UChatServerFactory factory) : IClassFixture<UChatServerFactory>
 {
     private const int MaxMessageLength = 690;
