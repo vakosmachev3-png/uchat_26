@@ -116,8 +116,7 @@ The work is divided by the application's main technical components:
 
 | Team member | Contribution |
 | :--- | :--- |
-| `[Bezus Oleksii]` | `[Server creation, asynchronous programming, backend]` |
 | `[Druzhynina Sofiia]` | `[Security, encryption]` |
 | `[Kaba Diana]` | `[Front-end, user functionality, design]` |
-| `[Kosmachov Volodymyr]` | `[Data layer]` |
+| `[Kosmachov Volodymyr]` | `[Data layer]` `[Server creation, asynchronous programming, backend]` |
 | `[Yukhno Kira]` | `[Server-client connection, protocol]` |
