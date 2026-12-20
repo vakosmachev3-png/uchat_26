@@ -9,6 +9,7 @@ public sealed class SignalRMessageNotifier(
     HubConnectionTracker connectionTracker) : IMessageNotifier
 {
     public const string UserAvatarUpdatedEventName = "UserAvatarUpdated";
+    public const string UserProfileUpdatedEventName = "UserProfileUpdated";
     public const string MessageReactionsUpdatedEventName = "MessageReactionsUpdated";
 
     public static string RoomGroupName(Guid roomId) => $"room:{roomId:D}";
@@ -72,6 +73,15 @@ public sealed class SignalRMessageNotifier(
     {
         return hubContext.Clients.All
             .SendAsync(UserAvatarUpdatedEventName, avatarEvent, ct);
+    }
+
+    public Task NotifyUserProfileUpdatedAsync(
+        string previousUsername,
+        UserProfileDto profile,
+        CancellationToken ct = default)
+    {
+        return hubContext.Clients.All
+            .SendAsync(UserProfileUpdatedEventName, previousUsername, profile, ct);
     }
 
     public async Task NotifyMessageReactionUpdatedAsync(

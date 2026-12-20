@@ -88,6 +88,24 @@ public sealed class ApiClient
     public Task DeleteAvatarAsync(CancellationToken cancellationToken = default) =>
         SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.MyAvatar, null, true, cancellationToken);
 
+    public async Task<byte[]?> DownloadAvatarAsync(string avatarUrl, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(avatarUrl))
+            return null;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, avatarUrl);
+        if (GetAccessToken() is { Length: > 0 } token)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await SendHttpAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
+
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
     public Task<AttachmentDto> UploadAttachmentAsync(
         string fileName,
         string contentType,

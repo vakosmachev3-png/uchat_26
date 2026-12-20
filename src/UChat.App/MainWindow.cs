@@ -54,6 +54,10 @@ public sealed class MainWindow : Window
 
         _viewModel.Authenticated += ShowMessengerView;
         _viewModel.LoggedOut += ShowAuthView;
+        _viewModel.PeerProfileUpdated += profile =>
+        {
+            _messengerView?.UpsertPeerProfile(profile);
+        };
         _viewModel.ErrorOccurred += (title, message) =>
         {
             Func<Task>? retry = title == "failed to send message" && _messengerView is { } messenger
@@ -158,7 +162,12 @@ public sealed class MainWindow : Window
                     profile?.AvatarColor ?? _avatarColor,
                     CreateBitmap(profile?.AvatarData));
             }
-            else if (e.PropertyName == nameof(MainWindowViewModel.CurrentPeer)) view.SelectPeer(_viewModel.CurrentPeer, notify: false);
+            else if (e.PropertyName == nameof(MainWindowViewModel.CurrentPeer))
+            {
+                view.SelectPeer(_viewModel.CurrentPeer, notify: false);
+                if (_viewModel.CurrentPeer is { } selectedPeer)
+                    _ = LoadPeerProfileAsync(view, selectedPeer);
+            }
             else if (e.PropertyName == nameof(MainWindowViewModel.Messages)) view.SetHistory(_viewModel.Messages, _viewModel.Username);
             else if (e.PropertyName is nameof(MainWindowViewModel.Status) or nameof(MainWindowViewModel.Connected))
                 view.SetStatus(_viewModel.Status, _viewModel.Connected);
@@ -171,6 +180,8 @@ public sealed class MainWindow : Window
         view.SetUsers(_viewModel.Users);
         view.SetRecentUsers(_viewModel.RecentUsers);
         view.SetPinnedUsers(_viewModel.PinnedUsers);
+        foreach (var peerProfile in _viewModel.PeerProfiles)
+            view.UpsertPeerProfile(peerProfile);
         view.SetHistory(_viewModel.Messages, _viewModel.Username);
         view.SetStatus(_viewModel.Status, _viewModel.Connected);
         view.SetBusy(_viewModel.IsBusy);
@@ -194,9 +205,8 @@ public sealed class MainWindow : Window
     private async Task LoadPeerProfileAsync(MessengerView view, string username)
     {
         var profile = await _viewModel.GetUserProfileAsync(username);
-        if (profile is not null && ReferenceEquals(_messengerView, view) &&
-            string.Equals(_viewModel.CurrentPeer, username, StringComparison.OrdinalIgnoreCase))
-            view.SetPeerProfile(profile);
+        if (profile is not null && ReferenceEquals(_messengerView, view))
+            view.UpsertPeerProfile(profile);
     }
 
     private async Task SearchUsersForViewAsync(MessengerView view, string query)

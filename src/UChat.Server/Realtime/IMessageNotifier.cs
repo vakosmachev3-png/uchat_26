@@ -27,6 +27,11 @@ public interface IMessageNotifier
         UserAvatarUpdatedEvent avatarEvent,
         CancellationToken ct = default) => Task.CompletedTask;
 
+    Task NotifyUserProfileUpdatedAsync(
+        string previousUsername,
+        UserProfileDto profile,
+        CancellationToken ct = default) => Task.CompletedTask;
+
     Task NotifyMessageReactionUpdatedAsync(
         MessageReactionUpdatedEvent reactionEvent,
         Guid? roomId,

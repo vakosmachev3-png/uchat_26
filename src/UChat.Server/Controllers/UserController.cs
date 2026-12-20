@@ -72,6 +72,125 @@ public sealed class UsersController(
             account.AvatarUrl));
     }
 
+    [HttpPut(ApiRoutes.MyProfile)]
+    public async Task<IActionResult> UpdateMyProfileAsync(
+        [FromBody] UpdateProfileRequest request,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is not { } userId)
+        {
+            return ApiErrorResults.Unauthorized(
+                "unauthorized",
+                "A valid Bearer token is required.");
+        }
+
+        var existing = await users.FindAccountByIdAsync(userId, ct);
+        if (existing is null)
+        {
+            return ApiErrorResults.Unauthorized(
+                "unauthorized",
+                "Authenticated account no longer exists.");
+        }
+
+        StoredAccount? updated;
+        try
+        {
+            updated = await users.UpdateProfileAsync(
+                userId,
+                request.Username,
+                request.DisplayName,
+                request.Email,
+                request.Bio,
+                request.AvatarColor,
+                ct);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ApiErrorResults.Conflict("profile_conflict", ex.Message);
+        }
+
+        if (updated is null)
+        {
+            return ApiErrorResults.Unauthorized(
+                "unauthorized",
+                "Authenticated account no longer exists.");
+        }
+
+        var profileDto = new UserProfileDto(
+            updated.Username,
+            updated.DisplayName,
+            string.IsNullOrWhiteSpace(updated.Email) ? null : updated.Email,
+            updated.Bio,
+            updated.AvatarColor,
+            updated.AvatarUrl);
+
+        await notifier.NotifyUserProfileUpdatedAsync(existing.Username, profileDto, ct);
+
+        return Ok(profileDto);
+    }
+
+    [HttpPost(ApiRoutes.UserSearch)]
+    public async Task<IActionResult> SearchAsync(
+        [FromBody] UserSearchRequest request,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is not { } userId)
+        {
+            return ApiErrorResults.Unauthorized(
+                "unauthorized",
+                "A valid Bearer token is required.");
+        }
+
+        var matches = await users.SearchUsersAsync(request.Query ?? string.Empty, userId, ct);
+        var result = matches
+            .Select(u => new UserDto(u.Username, u.DisplayName, u.AvatarUrl))
+            .ToArray();
+
+        return Ok(result);
+    }
+
+    [HttpGet(ApiRoutes.MyPinnedUsers)]
+    public async Task<IActionResult> GetPinnedUsersAsync(CancellationToken ct)
+    {
+        if (currentUser.UserId is not { } userId)
+        {
+            return ApiErrorResults.Unauthorized(
+                "unauthorized",
+                "A valid Bearer token is required.");
+        }
+
+        var pinned = await users.GetPinnedUsersAsync(userId, ct);
+        return Ok(new PinnedUsersResponse(pinned.Select(u => u.Username).ToArray()));
+    }
+
+    [HttpPut(ApiRoutes.MyPinnedUsers)]
+    public async Task<IActionResult> UpdatePinnedUsersAsync(
+        [FromBody] UpdatePinnedUsersRequest request,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is not { } userId)
+        {
+            return ApiErrorResults.Unauthorized(
+                "unauthorized",
+                "A valid Bearer token is required.");
+        }
+
+        var pinnedIds = new List<Guid>();
+        foreach (var rawName in request.Usernames ?? [])
+        {
+            var name = rawName?.Trim();
+            if (string.IsNullOrWhiteSpace(name)) continue;
+
+            var target = await users.FindAccountByNameAsync(name, ct);
+            if (target is not null && target.Id != userId && !pinnedIds.Contains(target.Id))
+                pinnedIds.Add(target.Id);
+        }
+
+        await users.SetPinnedUsersAsync(userId, pinnedIds, ct);
+        var saved = await users.GetPinnedUsersAsync(userId, ct);
+        return Ok(new PinnedUsersResponse(saved.Select(u => u.Username).ToArray()));
+    }
+
     [HttpPost(ApiRoutes.MyAvatar)]
     [HttpPost("/api/users/avatar")]
     [DisableRequestSizeLimit]
