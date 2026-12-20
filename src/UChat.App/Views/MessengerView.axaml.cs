@@ -125,6 +125,8 @@ public sealed partial class MessengerView : UserControl
     public event Func<SendMessageRequest, Task<bool>>? SendRequested;
     public event Action<string, string>? ErrorOccurred;
     public event Func<string, string, byte[], Task<AttachmentDto>>? AttachmentUploadRequested;
+    public Func<Guid, Task<byte[]>>? AttachmentDownloadRequested { get; set; }
+    private readonly Dictionary<Guid, Task<Bitmap?>> _attachmentPreviews = new();
     public event Func<Guid, string, Task<bool>>? EditRequested;
     public event Func<Guid, Task<bool>>? DeleteRequested;
     public event Action? LogoutRequested;
@@ -443,11 +445,12 @@ public sealed partial class MessengerView : UserControl
 
             var messageColumn = new StackPanel { Spacing = 4, MaxWidth = 560 };
             var body = new StackPanel { Spacing = 4, MaxWidth = 540 };
-            body.Children.Add(new TextBlock { Text = message.Text, Classes = { "msg-text" } });
+            if (!string.IsNullOrWhiteSpace(message.Text))
+                body.Children.Add(new TextBlock { Text = message.Text, Classes = { "msg-text" } });
             if (message.Attachments is { Length: > 0 })
             {
                 foreach (var attachment in message.Attachments)
-                    body.Children.Add(new TextBlock { Text = attachment.FileName, Classes = { "muted" }, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+                    body.Children.Add(CreateAttachmentCard(attachment));
             }
 
             if (mine)
@@ -686,5 +689,134 @@ public sealed partial class MessengerView : UserControl
         ".pdf" => "application/pdf",
         ".txt" => "text/plain",
         _ => "application/octet-stream"
+    };
+
+    private Control CreateAttachmentCard(AttachmentDto attachment)
+    {
+        var image = attachment.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true
+            || GetContentType(attachment.FileName).StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+        var glyph = new Avalonia.Controls.Shapes.Path
+        {
+            Data = StreamGeometry.Parse(image
+                ? "M2.667 10.667L6 7.333L8.667 10L10 8.667L13.333 12 M10.667 5.333L10.674 5.333 M3.334 2.667H12.667Q13.333 2.667 13.333 3.334V12.667Q13.333 13.333 12.667 13.333H3.334Q2.667 13.333 2.667 12.667V3.334Q2.667 2.667 3.334 2.667Z"
+                : "M21.25 13.75L16.75 9.25H11.5Q10.75 9.25 10.75 10V22Q10.75 22.75 11.5 22.75H20.5Q21.25 22.75 21.25 22V13.75Z M16.75 9.25V13.75H21.25 M13 16.75H19 M13 19.75H17.5"),
+            StrokeThickness = image ? 1.17 : 1.31,
+            Width = 18,
+            Height = 18,
+            Stretch = Stretch.Uniform,
+            Classes = { "attachment-glyph" }
+        };
+        var icon = new Border
+        {
+            Width = 32,
+            Height = 32,
+            Classes = { "attachment-icon" },
+            Child = new Viewbox { Width = 18, Height = 18, Child = glyph }
+        };
+        var labels = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 2,
+            Children =
+            {
+                new TextBlock { Text = attachment.FileName, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = FormatAttachmentSize(attachment.Size), FontSize = 10, Classes = { "muted" } }
+            }
+        };
+        var download = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Classes = { "attachment-download" },
+            Content = new Avalonia.Controls.Shapes.Path
+            {
+                Data = StreamGeometry.Parse("M8 2V11 M4.5 7.5L8 11L11.5 7.5 M2 12V14H14V12"),
+                Width = 16,
+                Height = 16,
+                Stretch = Stretch.Uniform,
+                StrokeThickness = 1.5,
+                Classes = { "attachment-glyph" }
+            }
+        };
+        ToolTip.SetTip(download, "save attachment");
+        download.Click += async (_, _) => await SaveAttachmentAsync(attachment, download);
+        Grid.SetColumn(labels, 1);
+        Grid.SetColumn(download, 2);
+        var footer = new Grid
+        {
+            Height = 48,
+            Margin = new Thickness(8, 0),
+            ColumnDefinitions = new ColumnDefinitions("32,*,30"),
+            ColumnSpacing = 8,
+            Children = { icon, labels, download }
+        };
+        var stack = new StackPanel();
+        if (image)
+        {
+            var preview = new Image { Width = 280, Height = 160, Stretch = Stretch.Uniform };
+            var previewArea = new Border
+            {
+                Width = 280,
+                Height = 160,
+                Child = preview,
+                Classes = { "attachment-icon" },
+                CornerRadius = new CornerRadius(0)
+            };
+            stack.Children.Add(previewArea);
+            _ = LoadAttachmentPreviewAsync(attachment.Id, preview, previewArea);
+        }
+        stack.Children.Add(footer);
+        return new Border { Classes = { "attachment-card" }, MaxWidth = 320, Child = stack };
+    }
+
+    private async Task LoadAttachmentPreviewAsync(Guid id, Image image, Border area)
+    {
+        if (AttachmentDownloadRequested is null) { area.IsVisible = false; return; }
+        if (!_attachmentPreviews.TryGetValue(id, out var task))
+        {
+            task = FetchPreviewAsync(id);
+            _attachmentPreviews[id] = task;
+        }
+        var bitmap = await task;
+        if (bitmap is null) { area.IsVisible = false; _attachmentPreviews.Remove(id); }
+        else image.Source = bitmap;
+    }
+
+    private async Task<Bitmap?> FetchPreviewAsync(Guid id)
+    {
+        try
+        {
+            var bytes = await AttachmentDownloadRequested!(id);
+            using var stream = new MemoryStream(bytes, writable: false);
+            return new Bitmap(stream);
+        }
+        catch { return null; }
+    }
+
+    private async Task SaveAttachmentAsync(AttachmentDto attachment, Button button)
+    {
+        if (AttachmentDownloadRequested is null || TopLevel.GetTopLevel(this) is not { } topLevel) return;
+        button.IsEnabled = false;
+        try
+        {
+            var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save attachment",
+                SuggestedFileName = attachment.FileName
+            });
+            if (file is null) return;
+            var bytes = await AttachmentDownloadRequested(attachment.Id);
+            await using var stream = await file.OpenWriteAsync();
+            await stream.WriteAsync(bytes);
+        }
+        catch (Exception ex) { ErrorOccurred?.Invoke("failed to save attachment", ex.Message); }
+        finally { button.IsEnabled = true; }
+    }
+
+    private static string FormatAttachmentSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024d:0.#} KB",
+        _ => $"{bytes / (1024d * 1024):0.#} MB"
     };
 }

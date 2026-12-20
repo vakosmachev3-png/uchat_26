@@ -512,7 +512,7 @@
     <Setter Property="Height" Value="28" />
     <Setter Property="Padding" Value="6" />
     <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Opacity" Value="0" />
+    <Setter Property="Opacity" Value="1" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.message-edit">
@@ -580,5 +580,32 @@
     <Setter Property="Width" Value="484" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+
+  <Style Selector="Border.attachment-card">
+    <Setter Property="Background" Value="{DynamicResource ElevatedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Border.attachment-icon">
+    <Setter Property="Background" Value="{DynamicResource SubtleBrush}" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Path.attachment-glyph">
+    <Setter Property="Stroke" Value="{DynamicResource IconBrush}" />
+    <Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="StrokeJoin" Value="Round" />
+  </Style>
+  <Style Selector="Button.attachment-download">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.attachment-download:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SubtleBrush}" />
   </Style>
 </Styles>
