@@ -34,7 +34,7 @@ public sealed class AuthController(
             Id: Guid.NewGuid(),
             Username: username,
             Password: new PasswordDigest(salt, hash),
-            Email: null, /// waiting for kira
+            Email: $"{username}@pending.invalid", // Temporary until Protocol/Data align on Email
             CreatedAt: DateTimeOffset.UtcNow);
 
         var created = await users.TryCreateAccountAsync(account, ct);
