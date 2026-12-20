@@ -18,6 +18,10 @@ public sealed class SignalRClient : IAsyncDisposable
     public event Action<MessageDeletedEvent>? MessageDeleted;
     public event Action<MessageReactionUpdatedEvent>? MessageReactionUpdated;
     public event Action<RoomCreatedOrUpdatedEvent>? RoomCreatedOrUpdated;
+    public event Action<string, UserProfileDto>? UserProfileUpdated;
+    public event Action<string, string?>? UserAvatarUpdated;
+
+    private sealed record UserAvatarUpdatedPayload(string Username, string? AvatarUrl);
 
     public SignalRClient(Uri serverAddress, ApiClient apiClient)
     {
@@ -72,6 +76,14 @@ public sealed class SignalRClient : IAsyncDisposable
         _connection.On<RoomCreatedOrUpdatedEvent>(
             SignalREvents.RoomCreatedOrUpdated,
             room => RoomCreatedOrUpdated?.Invoke(room));
+
+        _connection.On<string, UserProfileDto>(
+            "UserProfileUpdated",
+            (previousUsername, profile) => UserProfileUpdated?.Invoke(previousUsername, profile));
+
+        _connection.On<UserAvatarUpdatedPayload>(
+            "UserAvatarUpdated",
+            payload => UserAvatarUpdated?.Invoke(payload.Username, payload.AvatarUrl));
     }
 
     public Task StartAsync(CancellationToken cancellationToken = default) =>

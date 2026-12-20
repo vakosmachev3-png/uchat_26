@@ -436,6 +436,7 @@
 
   <Style Selector="Border.avatar">
     <Setter Property="CornerRadius" Value="9999" />
+    <Setter Property="ClipToBounds" Value="True" />
     <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />

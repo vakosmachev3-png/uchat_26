@@ -22,11 +22,15 @@ namespace UChat.App.Views;
 public sealed partial class MessengerView : UserControl
 {
     private readonly Dictionary<string, Border> _peerRows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, UserProfileDto> _peerProfiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Bitmap?> _peerAvatarBitmaps = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _pinnedUsers = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<IStorageFile> _selectedFiles = [];
     private IReadOnlyList<UserDto> _users = [];
     private IReadOnlyList<UserDto> _recentUsers = [];
     private IReadOnlyList<UserDto>? _searchResults;
+    private IReadOnlyList<MessageDto> _lastHistory = [];
+    private string _lastHistoryUsername = "";
     private Image? _profileMenuIcon;
     private SvgControl? _emojiIcon;
     private bool _connected;
@@ -152,18 +156,78 @@ public sealed partial class MessengerView : UserControl
         AccountAvatarText.IsVisible = avatarPhoto is null;
     }
 
-    public void SetPeerProfile(UserProfileDto profile)
+    public void SetPeerProfile(UserProfileDto profile) => UpsertPeerProfile(profile);
+
+    public void UpsertPeerProfile(UserProfileDto profile)
     {
-        var color = string.IsNullOrWhiteSpace(profile.AvatarColor)
-            ? GetAvatarBrush(profile.Username)
-            : new SolidColorBrush(Color.Parse(profile.AvatarColor));
+        _peerProfiles[profile.Username] = profile;
+        _peerAvatarBitmaps[profile.Username] = profile.AvatarData is { Length: > 0 }
+            ? new Bitmap(new MemoryStream(profile.AvatarData))
+            : null;
+
+        if (CurrentPeer is not null &&
+            string.Equals(CurrentPeer, profile.Username, StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyPeerHeaderProfile(profile);
+            if (_lastHistory.Count > 0)
+                SetHistory(_lastHistory, _lastHistoryUsername);
+        }
+
+        RefreshUsers();
+    }
+
+    private void ApplyPeerHeaderProfile(UserProfileDto profile)
+    {
+        var color = ParseAvatarBrush(profile.AvatarColor, profile.Username);
         PeerAvatar.Background = color;
+        PeerAvatarText.Text = string.IsNullOrWhiteSpace(profile.Username) ? "" : GetInitials(profile.Username);
         TitleText.Text = string.IsNullOrWhiteSpace(profile.DisplayName) ? profile.Username : profile.DisplayName;
         TitleText.Foreground = color;
-        var photo = profile.AvatarData is { Length: > 0 } ? new Bitmap(new MemoryStream(profile.AvatarData)) : null;
+        var photo = _peerAvatarBitmaps.GetValueOrDefault(profile.Username);
         PeerAvatarImage.Source = photo;
         PeerAvatarImage.IsVisible = photo is not null;
         PeerAvatarText.IsVisible = photo is null;
+    }
+
+    private static IBrush ParseAvatarBrush(string? avatarColor, string username)
+    {
+        if (!string.IsNullOrWhiteSpace(avatarColor) && Color.TryParse(avatarColor, out var parsed))
+            return new SolidColorBrush(parsed);
+        return GetAvatarBrush(username);
+    }
+
+    private Border CreateAvatarBadge(string username, double size, string initials)
+    {
+        _peerProfiles.TryGetValue(username, out var profile);
+        _peerAvatarBitmaps.TryGetValue(username, out var photo);
+
+        var grid = new Grid();
+        var letter = new TextBlock
+        {
+            Text = initials,
+            Classes = { "avatar-letter" },
+            IsVisible = photo is null
+        };
+        grid.Children.Add(letter);
+
+        if (photo is not null)
+        {
+            grid.Children.Add(new Image
+            {
+                Source = photo,
+                Stretch = Stretch.UniformToFill
+            });
+        }
+
+        return new Border
+        {
+            Classes = { "avatar" },
+            Width = size,
+            Height = size,
+            ClipToBounds = true,
+            Background = ParseAvatarBrush(profile?.AvatarColor, username),
+            Child = grid
+        };
     }
 
     public void SetUsers(IReadOnlyList<UserDto> users)
@@ -238,17 +302,15 @@ public sealed partial class MessengerView : UserControl
     private Border CreatePeerRow(UserDto user)
     {
         var username = user.Username;
-        var avatar = new Border
-        {
-            Classes = { "avatar" },
-            Width = 36,
-            Height = 36,
-            Background = GetAvatarBrush(username),
-            Child = new TextBlock { Text = GetInitials(username), Classes = { "avatar-letter" } }
-        };
+        var avatar = CreateAvatarBadge(username, 36, GetInitials(username));
+        var displayName = !string.IsNullOrWhiteSpace(user.DisplayName)
+            ? user.DisplayName
+            : (_peerProfiles.TryGetValue(username, out var cachedProfile) && !string.IsNullOrWhiteSpace(cachedProfile.DisplayName)
+                ? cachedProfile.DisplayName
+                : username);
         var name = new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(user.DisplayName) ? username : user.DisplayName,
+            Text = displayName,
             Classes = { "contact-name" }
         };
         var pinButton = new Button
@@ -408,6 +470,8 @@ public sealed partial class MessengerView : UserControl
 
     public void SetHistory(IReadOnlyList<MessageDto> history, string currentUsername)
     {
+        _lastHistory = history;
+        _lastHistoryUsername = currentUsername;
         MessagesPanel.Children.Clear();
         DateTime? previousDate = null;
         var today = DateTime.Now.Date;
@@ -431,14 +495,9 @@ public sealed partial class MessengerView : UserControl
             if (!mine)
             {
                 var initials = message.From.Length > 0 ? message.From[..1].ToLowerInvariant() : "";
-                row.Children.Add(new Border
-                {
-                    Classes = { "avatar" },
-                    Width = 36,
-                    Height = 36,
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
-                    Child = new TextBlock { Text = initials, Classes = { "avatar-letter" } }
-                });
+                var msgAvatar = CreateAvatarBadge(message.From, 36, initials);
+                msgAvatar.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom;
+                row.Children.Add(msgAvatar);
             }
 
             var messageColumn = new StackPanel { Spacing = 4, MaxWidth = 560 };
@@ -584,6 +643,8 @@ public sealed partial class MessengerView : UserControl
         PeerAvatarImage.Source = null;
         PeerAvatarImage.IsVisible = false;
         PeerAvatarText.IsVisible = username is not null;
+        if (username is not null && _peerProfiles.TryGetValue(username, out var cached))
+            ApplyPeerHeaderProfile(cached);
         var hasPeer = username is not null;
         PeerPinButton.IsEnabled = hasPeer;
         PeerPinButton.Classes.Remove("pinned");

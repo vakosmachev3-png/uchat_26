@@ -23,6 +23,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private IReadOnlyList<UserDto> _users = [];
     private IReadOnlyList<UserDto> _recentUsers = [];
     private IReadOnlyList<string> _pinnedUsers = [];
+    private readonly Dictionary<string, UserProfileDto> _peerProfiles = new(StringComparer.OrdinalIgnoreCase);
     private UserProfileDto? _myProfile;
     private string? _currentPeer;
     private IReadOnlyList<MessageDto> _messages = [];
@@ -34,6 +35,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private int _reconnectStarted;
 
     public event Action<string, string>? ErrorOccurred;
+    public event Action<UserProfileDto>? PeerProfileUpdated;
 
     public MainWindowViewModel(ApiClient api, SignalRClient signalR)
     {
@@ -43,6 +45,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _signalR.MessageReceived += OnMessageReceived;
         _signalR.MessageUpdated += OnMessageUpdated;
         _signalR.MessageDeleted += OnMessageDeleted;
+        _signalR.UserProfileUpdated += OnUserProfileUpdated;
+        _signalR.UserAvatarUpdated += OnUserAvatarUpdated;
 
         _signalR.Reconnecting += _ =>
             Dispatcher.UIThread.Post(() => SetStatus("Reconnecting…", connected: false));
@@ -84,6 +88,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         get => _pinnedUsers;
         private set => SetProperty(ref _pinnedUsers, value);
     }
+
+    public IReadOnlyCollection<UserProfileDto> PeerProfiles => _peerProfiles.Values;
 
     public UserProfileDto? MyProfile
     {
@@ -205,6 +211,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
             var selectedPeer = CurrentPeer;
             Users = otherUsers;
+            _ = PreloadPeerProfilesAsync(otherUsers);
 
             var recentUsers = new List<UserDto>();
             foreach (var user in otherUsers)
@@ -257,20 +264,58 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (_session is null) return null;
 
-        IReadOnlyList<UserDto> source = Users;
         try
         {
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token, cancellationToken);
-            var remoteUsers = await _api.GetUsersAsync(linkedCts.Token);
-            var otherUsers = remoteUsers
+            if (string.IsNullOrWhiteSpace(query))
+            {
+                var remoteUsers = await _api.GetUsersAsync(linkedCts.Token);
+                var otherUsers = remoteUsers
+                    .Where(user => !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase))
+                    .DistinctBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                if (!UsersEqual(Users, otherUsers))
+                    Users = otherUsers;
+
+                return otherUsers;
+            }
+
+            var matches = (await _api.SearchUsersAsync(new UserSearchRequest(query), linkedCts.Token))
                 .Where(user => !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase))
                 .DistinctBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
-            if (!UsersEqual(Users, otherUsers))
-                Users = otherUsers;
+            if (matches.Length > 0)
+            {
+                var merged = Users.ToList();
+                var changed = false;
+                foreach (var match in matches)
+                {
+                    var index = merged.FindIndex(u =>
+                        string.Equals(u.Username, match.Username, StringComparison.OrdinalIgnoreCase));
+                    if (index >= 0)
+                    {
+                        if (merged[index] != match)
+                        {
+                            merged[index] = match;
+                            changed = true;
+                        }
+                    }
+                    else
+                    {
+                        merged.Add(match);
+                        changed = true;
+                    }
+                }
 
-            source = otherUsers;
+                if (changed)
+                    Users = merged;
+
+                _ = PreloadPeerProfilesAsync(matches);
+            }
+
+            return matches;
         }
         catch (OperationCanceledException)
         {
@@ -281,9 +326,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             // Fall back to the cached user list if the server cannot be reached.
         }
 
-        if (string.IsNullOrWhiteSpace(query)) return source.ToArray();
+        if (string.IsNullOrWhiteSpace(query)) return Users.ToArray();
 
-        return source.Where(user =>
+        return Users.Where(user =>
                 !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase) &&
                 (user.Username.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                  (user.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
@@ -315,6 +360,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
             if (!UsersEqual(Users, otherUsers))
                 Users = otherUsers;
+
+            _ = PreloadPeerProfilesAsync(otherUsers);
         }
         catch
         {
@@ -329,7 +376,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
-            return await _api.GetUserProfileAsync(username, _sessionCts.Token);
+            var profile = await _api.GetUserProfileAsync(username, _sessionCts.Token);
+            var hydrated = await AttachAvatarDataAsync(profile, _sessionCts.Token);
+            _peerProfiles[hydrated.Username] = hydrated;
+            return hydrated;
         }
         catch
         {
@@ -343,13 +393,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public async Task<UserProfileDto> UpdateMyProfileAsync(UpdateProfileRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var previousAvatarUrl = MyProfile?.AvatarUrl;
         var localProfile = new UserProfileDto(
             request.Username ?? Username,
             request.DisplayName,
             request.Email,
             request.Bio,
             request.AvatarColor,
-            request.AvatarData);
+            request.AvatarData)
+        {
+            AvatarUrl = previousAvatarUrl
+        };
 
         MyProfile = localProfile;
         if (_session is not null)
@@ -358,23 +412,36 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
+            string? syncedAvatarUrl = previousAvatarUrl;
+            if (request.AvatarData is { Length: > 0 })
+            {
+                using var avatarStream = new System.IO.MemoryStream(request.AvatarData, writable: false);
+                var uploaded = await _api.UploadAvatarAsync("avatar.png", "image/png", avatarStream, _sessionCts.Token);
+                syncedAvatarUrl = uploaded.AvatarUrl;
+            }
+            else if (!string.IsNullOrWhiteSpace(previousAvatarUrl))
+            {
+                await _api.DeleteAvatarAsync(_sessionCts.Token);
+                syncedAvatarUrl = null;
+            }
+
             var serverProfile = await _api.UpdateMyProfileAsync(request, _sessionCts.Token);
             MyProfile = serverProfile with
             {
-                Username = request.Username ?? serverProfile.Username,
-                DisplayName = request.DisplayName,
-                Email = request.Email,
-                Bio = request.Bio,
-                AvatarColor = request.AvatarColor,
+                AvatarUrl = serverProfile.AvatarUrl ?? syncedAvatarUrl,
                 AvatarData = request.AvatarData
             };
             if (_session is not null)
                 _session = _session with { Username = MyProfile.Username };
             SaveLocalAccountData();
         }
+        catch (ApiException exception)
+        {
+            ReportError("failed to update profile", exception.Message);
+        }
         catch
         {
-            // Keep the profile locally if the server does not have profile routes yet.
+            // Keep the profile locally if the server cannot be reached.
         }
 
         return MyProfile!;
@@ -418,13 +485,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             var localProfile = MyProfile;
             var remoteProfile = await _api.GetUserProfileAsync(Username, _sessionCts.Token);
+            remoteProfile = await AttachAvatarDataAsync(remoteProfile, _sessionCts.Token);
             MyProfile = remoteProfile with
             {
-                DisplayName = localProfile is null ? remoteProfile.DisplayName : localProfile.DisplayName,
-                Email = localProfile is null ? remoteProfile.Email : localProfile.Email,
-                Bio = localProfile is null ? remoteProfile.Bio : localProfile.Bio,
-                AvatarColor = localProfile?.AvatarColor ?? remoteProfile.AvatarColor ?? "#D98F93",
-                AvatarData = localProfile?.AvatarData ?? remoteProfile.AvatarData
+                DisplayName = !string.IsNullOrWhiteSpace(remoteProfile.DisplayName) ? remoteProfile.DisplayName : localProfile?.DisplayName,
+                Email = !string.IsNullOrWhiteSpace(remoteProfile.Email) ? remoteProfile.Email : localProfile?.Email,
+                Bio = !string.IsNullOrWhiteSpace(remoteProfile.Bio) ? remoteProfile.Bio : localProfile?.Bio,
+                AvatarColor = !string.IsNullOrWhiteSpace(remoteProfile.AvatarColor) ? remoteProfile.AvatarColor : (localProfile?.AvatarColor ?? "#D98F93"),
+                AvatarData = remoteProfile.AvatarData ?? localProfile?.AvatarData
             };
             SaveLocalAccountData();
         }
@@ -690,6 +758,161 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private void OnMessageDeleted(MessageDeletedEvent message) =>
         Dispatcher.UIThread.Post(() => RemoveMessage(message.Id));
 
+    private void OnUserProfileUpdated(string previousUsername, UserProfileDto profile) =>
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (_session is null) return;
+
+            var hydrated = await AttachAvatarDataAsync(profile, _sessionCts.Token);
+
+            if (string.Equals(previousUsername, Username, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(hydrated.Username, Username, StringComparison.OrdinalIgnoreCase))
+            {
+                _session = _session with { Username = hydrated.Username };
+                MyProfile = hydrated;
+                SaveLocalAccountData();
+                return;
+            }
+
+            var updatedDto = new UserDto(hydrated.Username, hydrated.DisplayName, hydrated.AvatarUrl);
+            Users = ReplaceOrAppendUser(Users, previousUsername, updatedDto);
+            RecentUsers = ReplaceUserIfPresent(RecentUsers, previousUsername, updatedDto);
+
+            if (PinnedUsers.Any(name => string.Equals(name, previousUsername, StringComparison.OrdinalIgnoreCase)) &&
+                !string.Equals(previousUsername, hydrated.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                PinnedUsers = PinnedUsers
+                    .Select(name => string.Equals(name, previousUsername, StringComparison.OrdinalIgnoreCase)
+                        ? hydrated.Username
+                        : name)
+                    .ToArray();
+            }
+
+            if (!string.Equals(previousUsername, hydrated.Username, StringComparison.OrdinalIgnoreCase))
+                _peerProfiles.Remove(previousUsername);
+            _peerProfiles[hydrated.Username] = hydrated;
+
+            if (CurrentPeer is { } peer &&
+                (string.Equals(peer, previousUsername, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(peer, hydrated.Username, StringComparison.OrdinalIgnoreCase)) &&
+                !string.Equals(peer, hydrated.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                CurrentPeer = hydrated.Username;
+            }
+
+            PeerProfileUpdated?.Invoke(hydrated);
+        });
+
+    private void OnUserAvatarUpdated(string username, string? avatarUrl) =>
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (_session is null) return;
+
+            if (string.Equals(username, Username, StringComparison.OrdinalIgnoreCase))
+            {
+                if (MyProfile is not null)
+                {
+                    var refreshedOwn = await AttachAvatarDataAsync(MyProfile with { AvatarUrl = avatarUrl, AvatarData = null }, _sessionCts.Token);
+                    MyProfile = refreshedOwn;
+                    SaveLocalAccountData();
+                }
+                return;
+            }
+
+            Users = Users
+                .Select(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase)
+                    ? u with { AvatarUrl = avatarUrl }
+                    : u)
+                .ToArray();
+            RecentUsers = RecentUsers
+                .Select(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase)
+                    ? u with { AvatarUrl = avatarUrl }
+                    : u)
+                .ToArray();
+
+            var profile = await GetUserProfileAsync(username);
+            if (profile is not null)
+                PeerProfileUpdated?.Invoke(profile);
+        });
+
+    private async Task PreloadPeerProfilesAsync(IEnumerable<UserDto> users)
+    {
+        if (_session is null) return;
+
+        foreach (var user in users.ToArray())
+        {
+            if (_session is null) return;
+            try
+            {
+                var profile = await GetUserProfileAsync(user.Username);
+                if (profile is not null)
+                    PeerProfileUpdated?.Invoke(profile);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch
+            {
+                // Ignore transient profile preload failures for individual peers.
+            }
+        }
+    }
+
+    private async Task<UserProfileDto> AttachAvatarDataAsync(UserProfileDto profile, CancellationToken cancellationToken)
+    {
+        if (profile.AvatarData is { Length: > 0 } || string.IsNullOrWhiteSpace(profile.AvatarUrl))
+            return profile;
+
+        try
+        {
+            var bytes = await _api.DownloadAvatarAsync(profile.AvatarUrl, cancellationToken);
+            return bytes is { Length: > 0 } ? profile with { AvatarData = bytes } : profile;
+        }
+        catch
+        {
+            return profile;
+        }
+    }
+
+    private static IReadOnlyList<UserDto> ReplaceOrAppendUser(
+        IReadOnlyList<UserDto> list,
+        string previousUsername,
+        UserDto updated)
+    {
+        var items = list.ToList();
+        var index = items.FindIndex(u =>
+            string.Equals(u.Username, previousUsername, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u.Username, updated.Username, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0)
+            items[index] = updated;
+        else
+            items.Add(updated);
+        return items;
+    }
+
+    private static IReadOnlyList<UserDto> ReplaceUserIfPresent(
+        IReadOnlyList<UserDto> list,
+        string previousUsername,
+        UserDto updated)
+    {
+        var index = -1;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i].Username, previousUsername, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(list[i].Username, updated.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0) return list;
+        var items = list.ToList();
+        items[index] = updated;
+        return items;
+    }
+
     private bool IsMessageForCurrentChat(MessageDto message) =>
         CurrentPeer is { } peer &&
         ((string.Equals(message.From, Username, StringComparison.OrdinalIgnoreCase) &&
@@ -739,6 +962,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         _session = null;
         CurrentPeer = null;
+        _peerProfiles.Clear();
         Users = [];
         RecentUsers = [];
         Messages = [];

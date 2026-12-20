@@ -50,7 +50,7 @@
                   <Grid Grid.Column="1" RowDefinitions="73,*,Auto" Background="{DynamicResource AppBackgroundBrush}">
                         <Border Grid.Row="0" Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="28,12">
                               <Grid ColumnDefinitions="44,*,Auto" ColumnSpacing="12">
-                                    <Border x:Name="PeerAvatar" Grid.Column="0" Classes="avatar account-avatar" Width="44" Height="44">
+                                    <Border x:Name="PeerAvatar" Grid.Column="0" Classes="avatar account-avatar" Width="44" Height="44" ClipToBounds="True">
                                           <Grid>
                                                 <TextBlock x:Name="PeerAvatarText" Classes="avatar-letter account-avatar-letter" />
                                                 <Image x:Name="PeerAvatarImage" IsVisible="False" Stretch="UniformToFill" />
