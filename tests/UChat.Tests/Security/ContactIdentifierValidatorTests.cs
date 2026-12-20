@@ -1,7 +1,7 @@
 using UChat.Security;
 using Xunit;
 
-namespace UChat.Tests;
+namespace UChat.Tests.Security;
 
 public sealed class ContactIdentifierValidatorTests
 {
