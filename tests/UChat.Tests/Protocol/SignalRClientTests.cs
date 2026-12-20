@@ -401,6 +401,204 @@ public sealed class SignalRClientTests
     }
 
     [Fact]
+    public async Task Events_DeliverReactionUpdatedAndRoomCreatedOrUpdatedPayloads()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var reactions = new ConcurrentQueue<MessageReactionUpdatedEvent>();
+        var reactionsDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var roomTcs = new TaskCompletionSource<RoomCreatedOrUpdatedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        client.MessageReactionUpdated += evt =>
+        {
+            reactions.Enqueue(evt);
+            if (reactions.Count == 2)
+                reactionsDone.TrySetResult();
+        };
+        client.RoomCreatedOrUpdated += evt => roomTcs.TrySetResult(evt);
+
+        await client.StartAsync(ct);
+
+        var addedReaction = new MessageReactionUpdatedEvent(SampleMessageId, "👍", "alice", true, 1);
+        var removedReaction = new MessageReactionUpdatedEvent(SampleMessageId, "👍", "alice", false, 0);
+        var roomId = Guid.Parse("22222222-3333-4444-5555-666666666666");
+        var roomEvent = new RoomCreatedOrUpdatedEvent(
+            new RoomDto(roomId, "general", "Main room", "alice", true, SampleTime, [new("alice", "owner"), new("bob", "member")]));
+
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.MessageReactionUpdated, addedReaction, ct);
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.MessageReactionUpdated, removedReaction, ct);
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.RoomCreatedOrUpdated, roomEvent, ct);
+
+        await reactionsDone.Task.WaitAsync(EventTimeout, ct);
+        var receivedRoom = await roomTcs.Task.WaitAsync(EventTimeout, ct);
+
+        Assert.Equal([addedReaction, removedReaction], reactions.ToArray());
+        Assert.Equal(roomEvent.Room.Id, receivedRoom.Room.Id);
+        Assert.Equal(roomEvent.Room.Name, receivedRoom.Room.Name);
+        Assert.Equal(roomEvent.Room.Description, receivedRoom.Room.Description);
+        Assert.Equal(roomEvent.Room.CreatedBy, receivedRoom.Room.CreatedBy);
+        Assert.Equal(roomEvent.Room.IsPublic, receivedRoom.Room.IsPublic);
+        Assert.Equal(roomEvent.Room.CreatedAt, receivedRoom.Room.CreatedAt);
+        Assert.Equal(roomEvent.Room.Members, receivedRoom.Room.Members);
+    }
+
+    [Fact]
+    public async Task ReactionAndRoomEvents_WithNoSubscribers_DoNotThrowAndKeepConnectionHealthy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        await client.StartAsync(ct);
+
+        var ignoredReaction = new MessageReactionUpdatedEvent(SampleMessageId, "🔥", "alice", true, 1);
+        var ignoredRoom = new RoomCreatedOrUpdatedEvent(
+            new RoomDto(Guid.NewGuid(), "ignored", null, "alice", false, SampleTime));
+
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.MessageReactionUpdated, ignoredReaction, ct);
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.RoomCreatedOrUpdated, ignoredRoom, ct);
+
+        var sentinelId = Guid.NewGuid();
+        var sentinel = new MessageReactionUpdatedEvent(sentinelId, "✅", "bob", true, 2);
+        var sentinelTcs = new TaskCompletionSource<MessageReactionUpdatedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.MessageReactionUpdated += evt =>
+        {
+            if (evt.MessageId == sentinelId)
+                sentinelTcs.TrySetResult(evt);
+        };
+
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.MessageReactionUpdated, sentinel, ct);
+
+        Assert.Equal(sentinel, await sentinelTcs.Task.WaitAsync(EventTimeout, ct));
+        Assert.Equal(HubConnectionState.Connected, client.State);
+    }
+
+    [Fact]
+    public async Task ReactionAndRoomEvents_DeliverToMultipleSubscribers_AndStopAfterUnsubscribe()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var reactionCalls1 = new ConcurrentQueue<MessageReactionUpdatedEvent>();
+        var reactionCalls2 = new ConcurrentQueue<MessageReactionUpdatedEvent>();
+        var firstReaction1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstReaction2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReaction2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void ReactionHandler1(MessageReactionUpdatedEvent e)
+        {
+            reactionCalls1.Enqueue(e);
+            firstReaction1.TrySetResult();
+        }
+
+        void ReactionHandler2(MessageReactionUpdatedEvent e)
+        {
+            reactionCalls2.Enqueue(e);
+            if (e.Count == 1)
+                firstReaction2.TrySetResult();
+            else if (e.Count == 2)
+                secondReaction2.TrySetResult();
+        }
+
+        var roomCalls1 = new ConcurrentQueue<string>();
+        var roomCalls2 = new ConcurrentQueue<string>();
+        var firstRoom1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRoom2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondRoom2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void RoomHandler1(RoomCreatedOrUpdatedEvent e)
+        {
+            roomCalls1.Enqueue(e.Room.Name);
+            firstRoom1.TrySetResult();
+        }
+
+        void RoomHandler2(RoomCreatedOrUpdatedEvent e)
+        {
+            roomCalls2.Enqueue(e.Room.Name);
+            if (e.Room.Name == "room-1")
+                firstRoom2.TrySetResult();
+            else if (e.Room.Name == "room-2")
+                secondRoom2.TrySetResult();
+        }
+
+        client.MessageReactionUpdated += ReactionHandler1;
+        client.MessageReactionUpdated += ReactionHandler2;
+        client.RoomCreatedOrUpdated += RoomHandler1;
+        client.RoomCreatedOrUpdated += RoomHandler2;
+
+        await client.StartAsync(ct);
+
+        await host.HubContext.Clients.All.SendAsync(
+            SignalREvents.MessageReactionUpdated,
+            new MessageReactionUpdatedEvent(SampleMessageId, "👍", "alice", true, 1),
+            ct);
+        await Task.WhenAll(firstReaction1.Task, firstReaction2.Task).WaitAsync(EventTimeout, ct);
+
+        client.MessageReactionUpdated -= ReactionHandler1;
+
+        await host.HubContext.Clients.All.SendAsync(
+            SignalREvents.MessageReactionUpdated,
+            new MessageReactionUpdatedEvent(SampleMessageId, "👍", "bob", true, 2),
+            ct);
+        await secondReaction2.Task.WaitAsync(EventTimeout, ct);
+
+        Assert.Single(reactionCalls1);
+        Assert.Equal([1, 2], reactionCalls2.Select(e => e.Count));
+
+        await host.HubContext.Clients.All.SendAsync(
+            SignalREvents.RoomCreatedOrUpdated,
+            new RoomCreatedOrUpdatedEvent(new RoomDto(Guid.NewGuid(), "room-1", null, "alice", true, SampleTime)),
+            ct);
+        await Task.WhenAll(firstRoom1.Task, firstRoom2.Task).WaitAsync(EventTimeout, ct);
+
+        client.RoomCreatedOrUpdated -= RoomHandler1;
+
+        await host.HubContext.Clients.All.SendAsync(
+            SignalREvents.RoomCreatedOrUpdated,
+            new RoomCreatedOrUpdatedEvent(new RoomDto(Guid.NewGuid(), "room-2", null, "alice", true, SampleTime)),
+            ct);
+        await secondRoom2.Task.WaitAsync(EventTimeout, ct);
+
+        Assert.Equal(["room-1"], roomCalls1.ToArray());
+        Assert.Equal(["room-1", "room-2"], roomCalls2.ToArray());
+    }
+
+    [Fact]
+    public async Task HardConnectionAbort_DeliversReactionAndRoomEventsAfterReconnect()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var reconnectedTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reactionTcs = new TaskCompletionSource<MessageReactionUpdatedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var roomTcs = new TaskCompletionSource<RoomCreatedOrUpdatedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Reconnected += id => reconnectedTcs.TrySetResult(id);
+        client.MessageReactionUpdated += evt => reactionTcs.TrySetResult(evt);
+        client.RoomCreatedOrUpdated += evt => roomTcs.TrySetResult(evt);
+
+        await client.StartAsync(ct);
+        await host.WaitForConnectedCountAsync(1, EventTimeout, ct);
+
+        Assert.True(host.AbortActiveConnection());
+        await reconnectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        var expectedReaction = new MessageReactionUpdatedEvent(SampleMessageId, "❤️", "alice", true, 1);
+        var expectedRoom = new RoomCreatedOrUpdatedEvent(new RoomDto(Guid.NewGuid(), "after-reconnect", null, "alice", true, SampleTime));
+
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.MessageReactionUpdated, expectedReaction, ct);
+        await host.HubContext.Clients.All.SendAsync(SignalREvents.RoomCreatedOrUpdated, expectedRoom, ct);
+
+        Assert.Equal(expectedReaction, await reactionTcs.Task.WaitAsync(EventTimeout, ct));
+        var actualRoom = await roomTcs.Task.WaitAsync(EventTimeout, ct);
+        Assert.Equal(expectedRoom.Room.Id, actualRoom.Room.Id);
+        Assert.Equal(expectedRoom.Room.Name, actualRoom.Room.Name);
+    }
+
+    [Fact]
     public async Task Events_WithNoSubscribers_DoNotThrowAndKeepConnectionHealthy()
     {
         var ct = TestContext.Current.CancellationToken;

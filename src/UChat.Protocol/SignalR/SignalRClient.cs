@@ -16,6 +16,8 @@ public sealed class SignalRClient : IAsyncDisposable
     public event Action<MessageDto>? MessageReceived;
     public event Action<MessageDto>? MessageUpdated;
     public event Action<MessageDeletedEvent>? MessageDeleted;
+    public event Action<MessageReactionUpdatedEvent>? MessageReactionUpdated;
+    public event Action<RoomCreatedOrUpdatedEvent>? RoomCreatedOrUpdated;
 
     public SignalRClient(Uri serverAddress, ApiClient apiClient)
     {
@@ -52,16 +54,24 @@ public sealed class SignalRClient : IAsyncDisposable
         };
 
         _connection.On<MessageDto>(
-            "ReceiveMessage",
+            SignalREvents.ReceiveMessage,
             message => MessageReceived?.Invoke(message));
 
         _connection.On<MessageDto>(
-            "MessageUpdated",
+            SignalREvents.MessageUpdated,
             message => MessageUpdated?.Invoke(message));
 
         _connection.On<MessageDeletedEvent>(
-            "MessageDeleted",
+            SignalREvents.MessageDeleted,
             message => MessageDeleted?.Invoke(message));
+
+        _connection.On<MessageReactionUpdatedEvent>(
+            SignalREvents.MessageReactionUpdated,
+            reaction => MessageReactionUpdated?.Invoke(reaction));
+
+        _connection.On<RoomCreatedOrUpdatedEvent>(
+            SignalREvents.RoomCreatedOrUpdated,
+            room => RoomCreatedOrUpdated?.Invoke(room));
     }
 
     public Task StartAsync(CancellationToken cancellationToken = default) =>
