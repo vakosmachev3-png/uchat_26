@@ -16,7 +16,7 @@ if [[ -n "${UCHAT_SERVER:-}" ]]; then
     else
         ENV_HOST="$SERVER_ADDR"
     fi
-    if [[ "$ENV_HOST" == "0.0.0.0" || "$ENV_HOST" == "*" ]]; then
+    if [[ "$ENV_HOST" == "0.0.0.0" || "$ENV_HOST" == "*" || "$ENV_HOST" == "+" ]]; then
         ENV_HOST="127.0.0.1"
     fi
 fi
@@ -37,11 +37,20 @@ trap cleanup EXIT INT TERM
 echo "Building solution..."
 dotnet build uchat.slnx -m
 
+SERVER_BIN="$SCRIPT_DIR/src/UChat.Server/bin/Debug/net9.0/uchat_server"
+SERVER_DLL="$SCRIPT_DIR/src/UChat.Server/bin/Debug/net9.0/uchat_server.dll"
+
+if [[ -x "$SERVER_BIN" ]]; then
+    SERVER_CMD=("$SERVER_BIN")
+else
+    SERVER_CMD=(dotnet "$SERVER_DLL")
+fi
+
 echo "Starting server on port $PORT..."
-dotnet run --no-build --no-launch-profile --project src/UChat.Server -- "$PORT" &
+"${SERVER_CMD[@]}" --foreground "$PORT" &
 SERVER_PID=$!
 
-# Wait until server is listening before opening the GUI client(up to 30 sec)
+# Wait until server is listening before opening the GUI client (up to 30 sec)
 MAX_ATTEMPTS=150
 ATTEMPT=0
 until (echo > "/dev/tcp/$HOST/$PORT") 2>/dev/null; do
