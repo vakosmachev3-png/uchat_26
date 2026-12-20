@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using UChat.Data;
+using UChat.Security;
+using UChat.Server.Auth;
 using UChat.Server.Contracts;
 
 namespace UChat.Server.Extensions;
@@ -28,6 +30,14 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<SqliteChatRepository>();
         services.AddSingleton<IUserRepository>(sp => sp.GetRequiredService<SqliteChatRepository>());
         services.AddSingleton<IMessageRepository>(sp => sp.GetRequiredService<SqliteChatRepository>());
+
+        services.AddSingleton(TimeProvider.System);
+
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddSingleton<ISessionService, SessionService>();
+
+        services.AddScoped<CurrentUserContext>();
+        services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<CurrentUserContext>());
 
         return services;
     }

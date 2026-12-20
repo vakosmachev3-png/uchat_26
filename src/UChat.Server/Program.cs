@@ -1,5 +1,7 @@
+using UChat.Server.Auth;
 using UChat.Server.Extensions;
 using UChat.Server.Routing;
+using UChat.Data;
 
 var portArg = Environment.GetEnvironmentVariable("UCHAT_PORT")
     ?? (args is [var arg] ? arg : null);
@@ -22,10 +24,14 @@ builder.Services.AddUChatServer();
 
 var app = builder.Build();
 
+await app.Services.GetRequiredService<SqliteChatRepository>().InitializeAsync();
+
 app.Urls.Clear();
 app.Urls.Add($"http://0.0.0.0:{port}");
 
 Console.WriteLine($"uchat_server started (PID: {Environment.ProcessId}) on port {port}");
+
+app.UseMiddleware<SessionAuthMiddleware>();
 
 app.MapHealthChecks(Endpoints.Health);
 app.MapControllers();

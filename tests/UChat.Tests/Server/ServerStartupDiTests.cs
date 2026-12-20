@@ -1,22 +1,55 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using UChat.Data;
+using UChat.Security;
+using UChat.Server.Auth;
 using UChat.Server.Routing;
 
 namespace UChat.Tests.Server;
 
+[CollectionDefinition("Server", DisableParallelization = true)]
+public sealed class ServerCollection;
+
 public class UChatServerFactory : WebApplicationFactory<Program>
 {
-    static UChatServerFactory()
+    private readonly string _dbPath =
+        Path.Combine(Path.GetTempPath(), $"uchat_test_{Guid.NewGuid():N}.db");
+    private readonly string? _previousPort;
+    private readonly string? _previousData;
+
+    public UChatServerFactory()
     {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("UCHAT_PORT")))
+        _previousPort = Environment.GetEnvironmentVariable("UCHAT_PORT");
+        _previousData = Environment.GetEnvironmentVariable("UCHAT_DATA");
+
+        if (string.IsNullOrWhiteSpace(_previousPort))
         {
             Environment.SetEnvironmentVariable("UCHAT_PORT", "5000");
+        }
+
+        Environment.SetEnvironmentVariable("UCHAT_DATA", _dbPath);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+
+        await base.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+
+        Environment.SetEnvironmentVariable("UCHAT_PORT", _previousPort);
+        Environment.SetEnvironmentVariable("UCHAT_DATA", _previousData);
+
+        foreach (var path in (string[])[_dbPath, $"{_dbPath}-wal", $"{_dbPath}-shm"])
+        {
+            if (File.Exists(path))
+                File.Delete(path);
         }
     }
 }
 
+[Collection("Server")]
 public class ServerLaunchTests(UChatServerFactory factory) : IClassFixture<UChatServerFactory>
 {
     [Fact]
@@ -42,5 +75,26 @@ public class ServerLaunchTests(UChatServerFactory factory) : IClassFixture<UChat
 
         Assert.NotNull(users);
         Assert.Same(users, messages);
+    }
+
+    [Fact]
+    public void ServiceProvider_Resolves_Security_As_Singleton_And_CurrentUser_As_Scoped()
+    {
+        using var scope1 = factory.Services.CreateScope();
+        using var scope2 = factory.Services.CreateScope();
+
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<IPasswordHasher>(),
+            scope2.ServiceProvider.GetRequiredService<IPasswordHasher>());
+        Assert.Same(
+            scope1.ServiceProvider.GetRequiredService<ISessionService>(),
+            scope2.ServiceProvider.GetRequiredService<ISessionService>());
+
+        var ctx1 = scope1.ServiceProvider.GetRequiredService<CurrentUserContext>();
+        var user1 = scope1.ServiceProvider.GetRequiredService<ICurrentUser>();
+        var user2 = scope2.ServiceProvider.GetRequiredService<ICurrentUser>();
+
+        Assert.Same(ctx1, user1);
+        Assert.NotSame(user1, user2);
     }
 }
