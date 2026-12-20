@@ -7,7 +7,6 @@ using UChat.Protocol.Routing;
 
 namespace UChat.Tests.Server;
 
-[Collection("Server")]
 public class AuthPipelineTests(UChatServerFactory factory) : IClassFixture<UChatServerFactory>
 {
     private static string UniqueUser(string prefix) =>

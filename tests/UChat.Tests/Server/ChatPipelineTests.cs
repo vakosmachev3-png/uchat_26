@@ -14,7 +14,6 @@ using UChat.Server.Realtime;
 
 namespace UChat.Tests.Server;
 
-[Collection("Server")]
 public class ChatPipelineTests(UChatServerFactory factory) : IClassFixture<UChatServerFactory>
 {
     private const int MaxMessageLength = 690;
@@ -27,12 +26,39 @@ public class ChatPipelineTests(UChatServerFactory factory) : IClassFixture<UChat
     private sealed class RecordingMessageNotifier : IMessageNotifier
     {
         public List<MessageDto> Sent { get; } = [];
+        public List<MessageDto> Updated { get; } = [];
+        public List<MessageDeletedEvent> Deleted { get; } = [];
+
 
         public Task NotifyMessageCreatedAsync(MessageDto message, CancellationToken ct = default)
         {
             lock (Sent)
             {
                 Sent.Add(message);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task NotifyMessageUpdatedAsync(MessageDto message, CancellationToken ct = default)
+        {
+            lock (Updated)
+            {
+                Updated.Add(message);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task NotifyMessageDeletedAsync(
+            string fromUsername,
+            string toUsername,
+            MessageDeletedEvent deletedEvent,
+            CancellationToken ct = default)
+        {
+            lock (Deleted)
+            {
+                Deleted.Add(deletedEvent);
             }
 
             return Task.CompletedTask;
@@ -183,6 +209,125 @@ public class ChatPipelineTests(UChatServerFactory factory) : IClassFixture<UChat
 
         using var removedRes = await alice.Http.SendAsync(removedRoute, ct);
         Assert.Equal(HttpStatusCode.NotFound, removedRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task Edit_And_Delete_Message_UpdatesDb_And_BroadcastsSignalR()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var alice = await RegisterClientAsync(factory, "alice", ct);
+        using var bob = await RegisterClientAsync(factory, "bob", ct);
+
+        var updatedTcs = new TaskCompletionSource<MessageDto>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var deletedTcs = new TaskCompletionSource<MessageDeletedEvent>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(new Uri(factory.Server.BaseAddress, ApiRoutes.ChatHub), options =>
+            {
+                options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
+                options.Transports = HttpTransportType.LongPolling;
+                options.AccessTokenProvider = () => Task.FromResult(bob.Api.GetAccessToken());
+            })
+            .Build();
+
+        hub.On<MessageDto>("MessageUpdated", msg => updatedTcs.TrySetResult(msg));
+        hub.On<MessageDeletedEvent>("MessageDeleted", evt => deletedTcs.TrySetResult(evt));
+        await hub.StartAsync(ct);
+
+        var sent = await alice.Api.SendMessageAsync(
+            new SendMessageRequest(bob.Username, "Original text"),
+            ct);
+
+        var edited = await alice.Api.EditMessageAsync(
+            sent.Id,
+            new EditMessageRequest("Edited text"),
+            ct);
+        Assert.Equal(sent.Id, edited.Id);
+        Assert.Equal("Edited text", edited.Text);
+        Assert.NotNull(edited.EditedAt);
+
+        var pushedUpdate = await updatedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(sent.Id, pushedUpdate.Id);
+        Assert.Equal("Edited text", pushedUpdate.Text);
+        Assert.NotNull(pushedUpdate.EditedAt);
+
+        var historyAfterEdit = await bob.Api.GetMessagesAsync(alice.Username, ct);
+        Assert.Contains(historyAfterEdit, m => m.Id == sent.Id && m.Text == "Edited text");
+
+        await alice.Api.DeleteMessageAsync(sent.Id, ct);
+
+        var pushedDelete = await deletedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(sent.Id, pushedDelete.Id);
+
+        var historyAfterDelete = await bob.Api.GetMessagesAsync(alice.Username, ct);
+        Assert.DoesNotContain(historyAfterDelete, m => m.Id == sent.Id);
+    }
+
+    [Fact]
+    public async Task Edit_And_Delete_OtherUsersMessage_Returns403()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var alice = await RegisterClientAsync(factory, "alice", ct);
+        using var bob = await RegisterClientAsync(factory, "bob", ct);
+
+        var sent = await alice.Api.SendMessageAsync(
+            new SendMessageRequest(bob.Username, "Alice only"),
+            ct);
+
+        var editEx = await Assert.ThrowsAsync<ApiException>(() =>
+            bob.Api.EditMessageAsync(sent.Id, new EditMessageRequest("Tampered"), ct));
+        Assert.Equal(HttpStatusCode.Forbidden, editEx.StatusCode);
+        Assert.Equal("forbidden", editEx.Code);
+
+        var deleteEx = await Assert.ThrowsAsync<ApiException>(() =>
+            bob.Api.DeleteMessageAsync(sent.Id, ct));
+        Assert.Equal(HttpStatusCode.Forbidden, deleteEx.StatusCode);
+        Assert.Equal("forbidden", deleteEx.Code);
+    }
+
+    [Fact]
+    public async Task Edit_And_Delete_MissingOrInvalid_ReturnExpectedErrors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var alice = await RegisterClientAsync(factory, "alice", ct);
+        using var bob = await RegisterClientAsync(factory, "bob", ct);
+
+        var missingId = Guid.NewGuid();
+        var missingEdit = await Assert.ThrowsAsync<ApiException>(() =>
+            alice.Api.EditMessageAsync(missingId, new EditMessageRequest("Hello"), ct));
+        Assert.Equal(HttpStatusCode.NotFound, missingEdit.StatusCode);
+        Assert.Equal("message_not_found", missingEdit.Code);
+
+        var missingDelete = await Assert.ThrowsAsync<ApiException>(() =>
+            alice.Api.DeleteMessageAsync(missingId, ct));
+        Assert.Equal(HttpStatusCode.NotFound, missingDelete.StatusCode);
+        Assert.Equal("message_not_found", missingDelete.Code);
+
+        var sent = await alice.Api.SendMessageAsync(
+            new SendMessageRequest(bob.Username, "Valid"),
+            ct);
+
+        var blankEdit = await Assert.ThrowsAsync<ApiException>(() =>
+            alice.Api.EditMessageAsync(sent.Id, new EditMessageRequest("   "), ct));
+        Assert.Equal(HttpStatusCode.BadRequest, blankEdit.StatusCode);
+        Assert.Equal("validation_error", blankEdit.Code);
+
+        var tooLongEdit = await Assert.ThrowsAsync<ApiException>(() =>
+            alice.Api.EditMessageAsync(sent.Id, new EditMessageRequest(new string('z', MaxMessageLength + 1)), ct));
+        Assert.Equal(HttpStatusCode.BadRequest, tooLongEdit.StatusCode);
+        Assert.Equal("message_too_long", tooLongEdit.Code);
+
+        using var anon = factory.CreateClient();
+        using var anonPatch = await anon.PatchAsJsonAsync(
+            ApiRoutes.Message(sent.Id),
+            new EditMessageRequest("Nope"),
+            ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonPatch.StatusCode);
+
+        using var anonDelete = await anon.DeleteAsync(ApiRoutes.Message(sent.Id), ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonDelete.StatusCode);
     }
 
     [Theory]
