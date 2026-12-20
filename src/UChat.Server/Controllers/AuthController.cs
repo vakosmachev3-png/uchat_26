@@ -13,12 +13,13 @@ namespace UChat.Server.Controllers;
 public sealed class AuthController(
     IUserRepository users,
     IPasswordHasher hasher,
-    ISessionService sessions) : ControllerBase
+    ISessionService sessions,
+    IContactIdentifierValidator contactValidator) : ControllerBase
 {
     [HttpPost(ApiRoutes.Register)]
     public async Task<IActionResult> RegisterAsync(
-    [FromBody] RegisterRequest request,
-    CancellationToken ct)
+        [FromBody] RegisterRequest request,
+        CancellationToken ct)
     {
         var username = request.Username?.Trim();
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(request.Password))
@@ -28,13 +29,27 @@ public sealed class AuthController(
                 "Username and password are required.");
         }
 
+        var email = request.Email?.Trim() ?? string.Empty;
+        if (email.Length > 0)
+        {
+            var emailValidation = contactValidator.Validate(email);
+            if (!emailValidation.IsValid || emailValidation.Kind != ContactIdentifierKind.Email)
+            {
+                return ApiErrorResults.BadRequest(
+                    "validation_error",
+                    emailValidation.ErrorMessage ?? "Email format is invalid.");
+            }
+
+            email = emailValidation.NormalizedIdentifier!;
+        }
+
         var (salt, hash) = hasher.HashPassword(request.Password);
 
         var account = new StoredAccount(
             Id: Guid.NewGuid(),
             Username: username,
             Password: new PasswordDigest(salt, hash),
-            Email: "",
+            Email: email,
             CreatedAt: DateTimeOffset.UtcNow);
 
         var created = await users.TryCreateAccountAsync(account, ct);
@@ -53,8 +68,8 @@ public sealed class AuthController(
 
     [HttpPost(ApiRoutes.Login)]
     public async Task<IActionResult> LoginAsync(
-    [FromBody] LoginRequest request,
-    CancellationToken ct)
+        [FromBody] LoginRequest request,
+        CancellationToken ct)
     {
         var username = request.Username?.Trim();
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(request.Password))
