@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -33,6 +34,7 @@ public sealed class MainWindow : Window
     private Control? _activeView;
     private ToastView? _activeToast;
     private LogoutConfirmationView? _logoutConfirmation;
+    private CancellationTokenSource? _searchCts;
 
     public MainWindow(MainWindowViewModel viewModel, string serverAddress, Func<Task>? disposeAsync = null)
     {
@@ -199,6 +201,11 @@ public sealed class MainWindow : Window
 
     private async Task SearchUsersForViewAsync(MessengerView view, string query)
     {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = new CancellationTokenSource();
+        var ct = _searchCts.Token;
+
         if (string.IsNullOrWhiteSpace(query))
         {
             view.SetUsers(_viewModel.Users);
@@ -207,13 +214,17 @@ public sealed class MainWindow : Window
 
         try
         {
-            var users = await _viewModel.SearchUsersAsync(query);
-            if (users is not null && ReferenceEquals(_messengerView, view))
+            var users = await _viewModel.SearchUsersAsync(query, ct);
+            if (!ct.IsCancellationRequested && users is not null && ReferenceEquals(_messengerView, view))
                 view.SetSearchResults(users);
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception exception)
         {
-            ShowErrorToast("failed to search users", exception.Message);
+            if (!ct.IsCancellationRequested)
+                ShowErrorToast("failed to search users", exception.Message);
         }
     }
 
@@ -379,6 +390,10 @@ public sealed class MainWindow : Window
 
     private void DetachMessengerEvents()
     {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+
         if (_messengerBindingHandler is not null)
         {
             _viewModel.PropertyChanged -= _messengerBindingHandler;

@@ -50,9 +50,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _signalR.Reconnected += _ =>
             Dispatcher.UIThread.Post(async () =>
             {
-                SetStatus("Connected", connected: true);
-                if (CurrentPeer is { } peer)
-                    await LoadConversationAsync(peer);
+                SetStatus("online", connected: true);
+                await RefreshUsersAsync();
             });
 
         _signalR.Closed += exception => Dispatcher.UIThread.Post(() =>
@@ -254,17 +253,73 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public UserDto? FindUser(string username) => Users.FirstOrDefault(user =>
         string.Equals(user.Username, username, StringComparison.OrdinalIgnoreCase));
 
-    public Task<UserDto[]?> SearchUsersAsync(string query)
+    public async Task<UserDto[]?> SearchUsersAsync(string query, CancellationToken cancellationToken = default)
     {
-        if (_session is null) return Task.FromResult<UserDto[]?>(null);
-        if (string.IsNullOrWhiteSpace(query)) return Task.FromResult<UserDto[]?>(Users.ToArray());
-        var matches = Users.Where(user =>
+        if (_session is null) return null;
+
+        IReadOnlyList<UserDto> source = Users;
+        try
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token, cancellationToken);
+            var remoteUsers = await _api.GetUsersAsync(linkedCts.Token);
+            var otherUsers = remoteUsers
+                .Where(user => !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase))
+                .DistinctBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (!UsersEqual(Users, otherUsers))
+                Users = otherUsers;
+
+            source = otherUsers;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Fall back to the cached user list if the server cannot be reached.
+        }
+
+        if (string.IsNullOrWhiteSpace(query)) return source.ToArray();
+
+        return source.Where(user =>
                 !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase) &&
                 (user.Username.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                  (user.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                  (user.Email?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)))
             .ToArray();
-        return Task.FromResult<UserDto[]?>(matches);
+    }
+
+    private static bool UsersEqual(IReadOnlyList<UserDto> current, IReadOnlyList<UserDto> updated)
+    {
+        if (current.Count != updated.Count) return false;
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (current[i] != updated[i]) return false;
+        }
+        return true;
+    }
+
+    private async Task SyncUsersQuietlyAsync()
+    {
+        if (_session is null) return;
+
+        try
+        {
+            var remoteUsers = await _api.GetUsersAsync(_sessionCts.Token);
+            var otherUsers = remoteUsers
+                .Where(user => !string.Equals(user.Username, Username, StringComparison.OrdinalIgnoreCase))
+                .DistinctBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (!UsersEqual(Users, otherUsers))
+                Users = otherUsers;
+        }
+        catch
+        {
+            // Ignore transient refresh errors during background sync.
+        }
     }
 
     public async Task<UserProfileDto?> GetUserProfileAsync(string username)
@@ -572,8 +627,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                     await _signalR.StartAsync(cancellationToken);
 
                     SetStatus("online");
-                    if (CurrentPeer is { } peer)
-                        await LoadConversationAsync(peer);
+                    await RefreshUsersAsync();
 
                     return;
                 }
@@ -596,9 +650,35 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private void OnMessageReceived(MessageDto message) =>
         Dispatcher.UIThread.Post(() =>
         {
+            EnsurePeerKnown(message);
             if (IsMessageForCurrentChat(message))
                 AddOrUpdateMessage(message);
         });
+
+    private void EnsurePeerKnown(MessageDto message)
+    {
+        if (_session is null || message.RoomId is not null)
+            return;
+
+        var peer = string.Equals(message.From, Username, StringComparison.OrdinalIgnoreCase)
+            ? message.To
+            : message.From;
+
+        if (string.IsNullOrWhiteSpace(peer) ||
+            string.Equals(peer, Username, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var peerUser = FindUser(peer);
+        if (peerUser is null)
+        {
+            peerUser = new UserDto(peer);
+            Users = Users.Append(peerUser).ToArray();
+            _ = SyncUsersQuietlyAsync();
+        }
+
+        if (!RecentUsers.Any(user => string.Equals(user.Username, peer, StringComparison.OrdinalIgnoreCase)))
+            RecentUsers = RecentUsers.Append(peerUser).ToArray();
+    }
 
     private void OnMessageUpdated(MessageDto message) =>
         Dispatcher.UIThread.Post(() =>
