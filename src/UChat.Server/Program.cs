@@ -3,15 +3,12 @@ using UChat.Server;
 using UChat.Server.Auth;
 using UChat.Server.Extensions;
 using UChat.Server.Realtime;
-<<<<<<< HEAD
 using UChat.Data;
-=======
 using UChat.Server.Routing;
 using System.Reflection;
 using Microsoft.Extensions.Hosting;
 
 var daemon = DaemonLauncher.ParseArgs(args);
->>>>>>> 1c78007 (feat(server)+test(server): daemonize server startup and add CLI tests and daemon startup tests)
 
 var portArg = Environment.GetEnvironmentVariable("UCHAT_PORT")
     ?? (daemon.AppArgs is [var arg] ? arg : null);
@@ -44,15 +41,10 @@ try
 {
     app = builder.Build();
 
-<<<<<<< HEAD
-await app.Services.GetRequiredService<SqliteChatRepository>().InitializeAsync();
+    await app.Services.GetRequiredService<SqliteChatRepository>().InitializeAsync();
 
-app.Urls.Clear();
-app.Urls.Add($"http://0.0.0.0:{port}");
-=======
     app.Urls.Clear();
     app.Urls.Add($"http://0.0.0.0:{port}");
->>>>>>> 1c78007 (feat(server)+test(server): daemonize server startup and add CLI tests and daemon startup tests)
 
     app.UseMiddleware<SessionAuthMiddleware>();
 
