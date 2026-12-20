@@ -51,6 +51,101 @@ public sealed class ApiClient
     public Task<UserDto[]> GetUsersAsync(CancellationToken cancellationToken = default) =>
         SendForBodyAsync<UserDto[]>(HttpMethod.Get, ApiRoutes.Users, null, true, cancellationToken);
 
+    public Task<UserDto[]> SearchUsersAsync(UserSearchRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+        return SendForBodyAsync<UserDto[]>(HttpMethod.Post, ApiRoutes.UserSearch, request, true, cancellationToken);
+    }
+
+    public Task<UserProfileDto> GetUserProfileAsync(string username, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(username, nameof(username));
+        return SendForBodyAsync<UserProfileDto>(HttpMethod.Get, ApiRoutes.UserProfile(username), null, true, cancellationToken);
+    }
+
+    public Task<UserProfileDto> UpdateMyProfileAsync(UpdateProfileRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+        return SendForBodyAsync<UserProfileDto>(HttpMethod.Put, ApiRoutes.MyProfile, request, true, cancellationToken);
+    }
+
+    public Task<PinnedUsersResponse> GetPinnedUsersAsync(CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<PinnedUsersResponse>(HttpMethod.Get, ApiRoutes.MyPinnedUsers, null, true, cancellationToken);
+
+    public Task<PinnedUsersResponse> UpdatePinnedUsersAsync(UpdatePinnedUsersRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+        return SendForBodyAsync<PinnedUsersResponse>(HttpMethod.Put, ApiRoutes.MyPinnedUsers, request, true, cancellationToken);
+    }
+
+    public Task<AvatarResponse> UploadAvatarAsync(
+        string fileName,
+        string contentType,
+        Stream content,
+        CancellationToken cancellationToken = default) =>
+        SendMultipartForBodyAsync<AvatarResponse>(ApiRoutes.MyAvatar, fileName, contentType, content, cancellationToken);
+
+    public Task DeleteAvatarAsync(CancellationToken cancellationToken = default) =>
+        SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.MyAvatar, null, true, cancellationToken);
+
+    public Task<AttachmentDto> UploadAttachmentAsync(
+        string fileName,
+        string contentType,
+        Stream content,
+        CancellationToken cancellationToken = default) =>
+        SendMultipartForBodyAsync<AttachmentDto>(ApiRoutes.Attachments, fileName, contentType, content, cancellationToken);
+
+    public async Task<byte[]> DownloadAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default)
+    {
+        using var request = CreateRequest(HttpMethod.Get, ApiRoutes.Attachment(attachmentId), null, true);
+        using var response = await SendHttpAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    public Task DeleteAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
+        SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.Attachment(attachmentId), null, true, cancellationToken);
+
+    public Task<MessageReactionUpdatedEvent> ToggleReactionAsync(
+        Guid messageId,
+        ToggleMessageReactionRequest request,
+        CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<MessageReactionUpdatedEvent>(
+            HttpMethod.Post, ApiRoutes.MessageReactions(messageId), request, true, cancellationToken);
+
+    public Task<ContactDto[]> GetContactsAsync(CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<ContactDto[]>(HttpMethod.Get, ApiRoutes.Contacts, null, true, cancellationToken);
+
+    public Task<ContactDto> AddContactAsync(AddContactRequest request, CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<ContactDto>(HttpMethod.Post, ApiRoutes.Contacts, request, true, cancellationToken);
+
+    public Task DeleteContactAsync(string username, CancellationToken cancellationToken = default) =>
+        SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.Contact(username), null, true, cancellationToken);
+
+    public Task<RoomDto[]> GetRoomsAsync(CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<RoomDto[]>(HttpMethod.Get, ApiRoutes.Rooms, null, true, cancellationToken);
+
+    public Task<RoomDto> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<RoomDto>(HttpMethod.Post, ApiRoutes.Rooms, request, true, cancellationToken);
+
+    public Task<RoomDto> GetRoomAsync(Guid roomId, CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<RoomDto>(HttpMethod.Get, ApiRoutes.Room(roomId), null, true, cancellationToken);
+
+    public Task<RoomDto> JoinRoomAsync(Guid roomId, CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<RoomDto>(HttpMethod.Post, ApiRoutes.JoinRoom(roomId), new { }, true, cancellationToken);
+
+    public Task<RoomDto> AddRoomMemberAsync(Guid roomId, AddRoomMemberRequest request, CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<RoomDto>(HttpMethod.Post, ApiRoutes.RoomMembers(roomId), request, true, cancellationToken);
+
+    public Task RemoveRoomMemberAsync(Guid roomId, string username, CancellationToken cancellationToken = default) =>
+        SendWithoutBodyAsync(HttpMethod.Delete, ApiRoutes.RoomMember(roomId, username), null, true, cancellationToken);
+
+    public Task<MessageSearchResultDto[]> SearchMessagesAsync(
+        MessageSearchRequest request,
+        CancellationToken cancellationToken = default) =>
+        SendForBodyAsync<MessageSearchResultDto[]>(HttpMethod.Post, ApiRoutes.MessageSearch, request, true, cancellationToken);
+
     public Task<MessageDto[]> GetMessagesAsync(string username, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(username, nameof(username));
@@ -148,6 +243,32 @@ public sealed class ApiClient
         using var response = await SendHttpAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw await CreateApiExceptionAsync(response, cancellationToken);
+    }
+
+    private async Task<TResponse> SendMultipartForBodyAsync<TResponse>(
+        string route,
+        string fileName,
+        string contentType,
+        Stream content,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName, nameof(fileName));
+        ArgumentNullException.ThrowIfNull(content, nameof(content));
+
+        using var request = CreateRequest(HttpMethod.Post, route, null, true);
+        using var multipart = new MultipartFormDataContent();
+        var fileContent = new StreamContent(content);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue(
+            string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType);
+        multipart.Add(fileContent, "file", fileName);
+        request.Content = multipart;
+
+        using var response = await SendHttpAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<TResponse>(JsonOptions, cancellationToken)
+            ?? throw new ApiException("empty_response", "The server returned an empty response body.", response.StatusCode);
     }
 
     private HttpRequestMessage CreateRequest(HttpMethod method, string route, object? body, bool requiresAuthentication)

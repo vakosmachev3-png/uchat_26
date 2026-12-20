@@ -6,9 +6,14 @@ using System.Threading;
 
 namespace UChat.Data
 {
-    public class SqliteChatRepository : IUserRepository, IMessageRepository
+    public partial class SqliteChatRepository(IAttachmentStorage? attachments = null)
+        : IUserRepository, IMessageRepository, IContactRepository, IRoomRepository
     {
         private const int SqliteConstraintError = 19; // SQLITE_CONSTRAINT (unique, foreign key, ...)
+        private const int SqliteForeignKeyError = 787;
+        private const string LikeEscape = "\\";
+
+        private readonly IAttachmentStorage _attachments = attachments ?? new AttachmentStorage();
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
         {
@@ -17,6 +22,24 @@ namespace UChat.Data
         }
 
         // ------------ Users ------------
+
+        private static StoredAccount MapToStoredAccount(UserData data)
+        {
+            //if (data == null)   return null;
+
+            StoredAccount account = new StoredAccount(
+                data.Id,
+                data.Username,
+                new PasswordDigest(data.PasswordSalt, data.PasswordHash),
+                data.CreatedAt,
+                data.Email,
+                data.DisplayName,
+                data.Bio,
+                data.AvatarColor,
+                data.AvatarUrl
+            );
+            return account;
+        }
 
         public Task<StoredAccount?> FindAccountByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
             FindAccountAsync(u => u.Id == id, cancellationToken);
@@ -45,12 +68,7 @@ namespace UChat.Data
             if (item == null)
                 return null;
 
-            return new StoredAccount(
-                item.Id,
-                item.Username,
-                new PasswordDigest(item.PasswordSalt, item.PasswordHash),
-                item.Email,
-                item.CreatedAt);
+            return MapToStoredAccount(item);
         }
 
 
@@ -78,7 +96,11 @@ namespace UChat.Data
                 PasswordHash = account.Password.Hash,
                 PasswordSalt = account.Password.Salt,
                 Email = email,
-                CreatedAt = account.CreatedAt
+                CreatedAt = account.CreatedAt,
+                DisplayName = account.DisplayName,
+                Bio = account.Bio,
+                AvatarColor = account.AvatarColor,
+                AvatarUrl = account.AvatarUrl
             });
 
             try
@@ -94,6 +116,51 @@ namespace UChat.Data
             }
         }
 
+        public async Task<StoredAccount?> UpdateProfileAsync(
+            Guid userId,
+            string? newUsername,
+            string? displayName,
+            string? email,
+            string? bio,
+            string? avatarColor,
+            CancellationToken cancellationToken = default)
+        {
+            await using var db = new AppDbContext();
+
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+
+            if (user is null) return null;
+
+            newUsername = newUsername?.Trim();
+            if (!string.IsNullOrWhiteSpace(newUsername) &&
+                !string.Equals(user.Username, newUsername, StringComparison.Ordinal))
+            {
+                bool usernameTaken = await db.Users
+                    .AnyAsync(u => u.Id != userId && u.Username == newUsername, cancellationToken);
+                if (usernameTaken)
+                    throw new InvalidOperationException("Username is already taken.");
+
+                user.Username = newUsername;
+            }
+            string emailNormalized = NormalizeEmail(email);
+
+            if (emailNormalized.Length > 0 &&
+                !string.Equals(user.Email, emailNormalized, StringComparison.OrdinalIgnoreCase))
+            {
+                bool emailTaken = await db.Users
+                    .AnyAsync(u => u.Id != userId && u.Email == emailNormalized, cancellationToken);
+                if (emailTaken)
+                    throw new InvalidOperationException("Email is already in use.");
+            }
+            user.Email = emailNormalized;
+            user.DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
+            user.Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
+            user.AvatarColor = string.IsNullOrWhiteSpace(avatarColor) ? null : avatarColor.Trim();
+
+            await db.SaveChangesAsync(cancellationToken);
+            return MapToStoredAccount(user);
+        }
+
         public async Task<IReadOnlyList<string>> ListUsernamesAsync(Guid excludeId, CancellationToken cancellationToken = default)
         {
             await using var db = new AppDbContext();
@@ -105,20 +172,139 @@ namespace UChat.Data
                 .ToListAsync(cancellationToken);
         }
 
+        public async Task<IReadOnlyList<StoredAccount>> GetAllUsersAsync(CancellationToken cancellationToken = default)
+        {
+            await using var db = new AppDbContext();
+            return await db.Users
+                .AsNoTracking()
+                .OrderBy(u => u.Id)
+                .Select(u => MapToStoredAccount(u))
+                .ToListAsync(cancellationToken);
+        }
+
         // ------------ Messages ------------
+        private static ChatMessage MapToChatMessage(MessageData data, IReadOnlyList<StoredReaction>? reactions = null)
+        {
+            //if (data == null) return null;
+            ChatMessage message = new ChatMessage(
+                data.Id,
+                data.SenderId,
+                data.RecipientId ?? Guid.Empty,
+                data.SentAt,
+                data.Content ?? string.Empty,
+                data.IsEdited,
+                data.EditedAt,
+                data.Attachments
+                    .OrderBy(a => a.CreatedAt)
+                    .ThenBy(a => a.Id)
+                    .Select(a => new StoredAttachment(a.Id, a.FileName, a.ContentType, a.SizeBytes))
+                    .ToList(),
+                reactions ?? Array.Empty<StoredReaction>(),
+                data.RoomId
+                );
+
+            return message;
+        }
+
+        private static async Task<Dictionary<Guid, IReadOnlyList<StoredReaction>>> GetReactionsAsync(
+            AppDbContext db, IReadOnlyList<Guid> messageIds, CancellationToken cancellationToken)
+        {
+            var rawReactions = await db.MessageReactions
+                .AsNoTracking()
+                .Where(r => messageIds.Contains(r.MessageId))
+                .OrderBy(r => r.User!.Username)
+                .Select(r => new
+                {
+                    r.MessageId,
+                    r.Emoji,
+                    Username = r.User!.Username
+                })
+                .ToListAsync(cancellationToken);
+
+            return rawReactions
+                .GroupBy(r => r.MessageId)
+                .ToDictionary(
+                    msgGroup => msgGroup.Key,
+                    msgGroup => (IReadOnlyList<StoredReaction>)msgGroup
+                        .GroupBy(r => r.Emoji)
+                        .OrderBy(emojiGroup => emojiGroup.Key, StringComparer.Ordinal)
+                        .Select(emojiGroup => new StoredReaction(
+                            emojiGroup.Key,
+                            emojiGroup.Count(),
+                            emojiGroup.Select(x => x.Username).ToList()))
+                        .ToList());
+        }
 
         public async Task<IReadOnlyList<ChatMessage>> GetConversationAsync(Guid firstUser, Guid secondUser, CancellationToken cancellationToken = default)
         {
             await using var db = new AppDbContext();
 
-            return await db.Messages
-                .AsNoTracking()
+            return await LoadMessagesAsync(db, db.Messages
                 .Where(m => (m.SenderId == firstUser && m.RecipientId == secondUser)
-                         || (m.SenderId == secondUser && m.RecipientId == firstUser))
-                .OrderBy(m => m.SentAt).ThenBy(m => m.Id)
-                .Select(m => new ChatMessage(m.Id, m.SenderId, m.RecipientId, m.Content, m.SentAt, m.IsEdited, m.EditedAt))
-                .ToListAsync(cancellationToken);
+                     || (m.SenderId == secondUser && m.RecipientId == firstUser))
+                .OrderBy(m => m.SentAt)
+                .ThenBy(m => m.Id), cancellationToken);
         }
+
+        public async Task<IReadOnlyList<ChatMessage>> GetRoomMessagesAsync(Guid roomId, Guid userId, CancellationToken cancellationToken = default)
+        {
+            await using var db = new AppDbContext();
+
+            return await LoadMessagesAsync(db, db.Messages
+                .Where(m => m.RoomId == roomId
+                    && db.RoomMembers.Any(r => r.RoomId == roomId && r.UserId == userId))
+                .OrderBy(m => m.SentAt)
+                .ThenBy(m => m.Id), cancellationToken);
+        }
+
+        public async Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(
+            Guid userId, string query, Guid? roomId = null, Guid? withUserId = null, int limit = 50, CancellationToken cancellationToken = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+            if (string.IsNullOrWhiteSpace(query))
+                return Array.Empty<ChatMessage>();
+
+            string pattern = BuildContainsPattern(query);
+            await using var db = new AppDbContext();
+
+            return await LoadMessagesAsync(db, db.Messages
+                .Where(m => EF.Functions.Like(m.Content!, pattern, LikeEscape))
+                .Where(m => (m.RoomId == null && (m.SenderId == userId || m.RecipientId == userId))
+                    || db.RoomMembers.Any(r => r.RoomId == m.RoomId && r.UserId == userId))
+                .Where(m => roomId == null || m.RoomId == roomId)
+                .Where(m => withUserId == null
+                    || (m.SenderId == userId && m.RecipientId == withUserId)
+                    || (m.SenderId == withUserId && m.RecipientId == userId))
+                .OrderByDescending(m => m.SentAt)
+                .ThenByDescending(m => m.Id)
+                .Take(limit), cancellationToken);
+        }
+
+        private static string BuildContainsPattern(string query) =>
+            "%" + query.Trim()
+                .Replace(LikeEscape, LikeEscape + LikeEscape)
+                .Replace("%", LikeEscape + "%")
+                .Replace("_", LikeEscape + "_") + "%";
+
+        private static async Task<IReadOnlyList<ChatMessage>> LoadMessagesAsync(
+            AppDbContext db, IQueryable<MessageData> query, CancellationToken cancellationToken)
+        {
+            var messages = await query
+                .AsNoTracking()
+                .Include(m => m.Attachments)
+                .ToListAsync(cancellationToken);
+
+            if (messages.Count == 0)
+                return Array.Empty<ChatMessage>();
+
+            var reactionsByMessage = await GetReactionsAsync(db, messages.Select(m => m.Id).ToList(), cancellationToken);
+
+            return messages
+                .Select(m => MapToChatMessage(m, reactionsByMessage.GetValueOrDefault(m.Id)))
+                .ToList();
+        }
+
+
 
         public Task<ChatMessage?> GetMessageAsync(Guid messageId, CancellationToken cancellationToken = default) =>
             FindMessageAsync(m => m.Id == messageId, cancellationToken);
@@ -129,34 +315,47 @@ namespace UChat.Data
             await using var db = new AppDbContext();
             var item = await db.Messages
                .AsNoTracking()
+               .Include(m => m.Attachments)
                .FirstOrDefaultAsync(predicate, cancellationToken);
 
             if (item == null)
                 return null;
 
-            return new ChatMessage(
-                item.Id,
-                item.SenderId,
-                item.RecipientId,
-                item.Content,
-                item.SentAt,
-                item.IsEdited,
-                item.EditedAt);
+            var reactions = await GetReactionsAsync(db, [item.Id], cancellationToken);
+            return MapToChatMessage(item, reactions.GetValueOrDefault(item.Id));
         }
 
 
 
-        public async Task<ChatMessage?> AddMessageAsync(Guid senderId, Guid recipientId, string text, CancellationToken cancellationToken = default)
+        public Task<ChatMessage?> AddMessageAsync(Guid senderId, Guid recipientId, string text, CancellationToken cancellationToken) =>
+            AddMessageAsync(senderId, recipientId, text, null, cancellationToken);
+
+        public Task<ChatMessage?> AddMessageAsync(Guid senderId, Guid recipientId, string? text, IReadOnlyList<Guid>? attachmentIds = null, CancellationToken cancellationToken = default) =>
+            InsertMessageAsync(senderId, recipientId, null, text, attachmentIds, cancellationToken);
+
+        public Task<ChatMessage?> AddRoomMessageAsync(Guid senderId, Guid roomId, string? text, IReadOnlyList<Guid>? attachmentIds = null, CancellationToken cancellationToken = default) =>
+            InsertMessageAsync(senderId, null, roomId, text, attachmentIds, cancellationToken);
+
+        private static async Task<ChatMessage?> InsertMessageAsync(
+            Guid senderId, Guid? recipientId, Guid? roomId, string? text, IReadOnlyList<Guid>? attachmentIds, CancellationToken cancellationToken)
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(text);
+            List<Guid> ids = attachmentIds?.Distinct().ToList() ?? [];
+            if (ids.Count == 0)
+                ArgumentException.ThrowIfNullOrWhiteSpace(text);
 
             await using var db = new AppDbContext();
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            if (roomId is not null &&
+                !await db.RoomMembers.AnyAsync(r => r.RoomId == roomId && r.UserId == senderId, cancellationToken))
+                return null;
 
             var message = new MessageData
             {
                 SenderId = senderId,
                 RecipientId = recipientId,
-                Content = text,
+                RoomId = roomId,
+                Content = string.IsNullOrWhiteSpace(text) ? null : text,
                 SentAt = DateTimeOffset.UtcNow,
                 IsEdited = false
             };
@@ -166,28 +365,52 @@ namespace UChat.Data
             {
                 await db.SaveChangesAsync(cancellationToken);
             }
-            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteErrorCode: SqliteConstraintError })
+            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: SqliteForeignKeyError })
             {
                 // Foreign key violation: the sender or the recipient doesn't exist
                 // (relies on PRAGMA foreign_keys = ON). No separate lookup query needed.
                 return null;
             }
 
-            return new ChatMessage(message.Id, senderId, recipientId, text, message.SentAt, message.IsEdited, null);
+            if (ids.Count > 0)
+            {
+                var files = await db.Attachments
+                    .Where(a => ids.Contains(a.Id) && a.UploaderId == senderId && a.MessageId == null)
+                    .ToListAsync(cancellationToken);
+                if (files.Count != ids.Count)
+                    throw new InvalidOperationException("An attachment does not exist, belongs to another user or is already sent.");
+
+                foreach (var file in files)
+                    file.MessageId = message.Id;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return MapToChatMessage(message);
         }
         public async Task<bool> DeleteMessageAsync(Guid messageId, Guid senderId, CancellationToken cancellationToken = default)
         {
             await using var db = new AppDbContext();
-            int rows = await db.Messages
-                .Where(m => m.Id == messageId && m.SenderId == senderId)
-                .ExecuteDeleteAsync(cancellationToken);
-            return rows > 0;
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            var ownMessage = db.Messages.Where(m => m.Id == messageId && m.SenderId == senderId);
+            var attachmentIds = await ownMessage.SelectMany(m => m.Attachments).Select(a => a.Id).ToListAsync(cancellationToken);
+            int rows = await ownMessage.ExecuteDeleteAsync(cancellationToken);
+            if (rows == 0)
+                return false;
+
+            foreach (Guid attachmentId in attachmentIds)
+                _attachments.DeleteFile(attachmentId);
+
+            await transaction.CommitAsync(CancellationToken.None);
+            return true;
         }
         public async Task<ChatMessage?> EditMessageAsync(Guid messageId, string text, Guid senderId, CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(text);
             await using var db = new AppDbContext();
             var m = await db.Messages
+                .Include(m => m.Attachments)
                 .FirstOrDefaultAsync(m => m.Id == messageId && m.SenderId == senderId, cancellationToken);
 
             if (m is null)
@@ -205,7 +428,41 @@ namespace UChat.Data
                 // If the message is deleted while being edited
                 return null;
             }
-            return new ChatMessage(m.Id, m.SenderId, m.RecipientId, m.Content, m.SentAt, m.IsEdited, m.EditedAt);
+            var reactions = await GetReactionsAsync(db, [m.Id], cancellationToken);
+            return MapToChatMessage(m, reactions.GetValueOrDefault(m.Id));
+        }
+        public async Task<IReadOnlyList<StoredReaction>?> ToggleReactionAsync(Guid messageId, Guid userId, string emoji, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(emoji);
+            await using var db = new AppDbContext();
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            int removed = await db.MessageReactions
+                .Where(r => r.MessageId == messageId && r.UserId == userId && r.Emoji == emoji)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            if (removed == 0)
+            {
+                db.MessageReactions.Add(new MessageReactionData
+                {
+                    MessageId = messageId,
+                    UserId = userId,
+                    Emoji = emoji
+                });
+
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: SqliteForeignKeyError })
+                {
+                    return null;
+                }
+            }
+
+            var reactions = await GetReactionsAsync(db, [messageId], cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return reactions.GetValueOrDefault(messageId) ?? Array.Empty<StoredReaction>();
         }
     }
 }

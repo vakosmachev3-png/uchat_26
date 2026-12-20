@@ -15,6 +15,7 @@ bld/
 [Ll]ogs/
 publish/
 artifacts/
+/data/
 
 # NuGet & Restore Files
 *.nupkg
@@ -108,3 +109,7 @@ Thumbs.db
 ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+
+#
+CLAUDE.md
+/data/

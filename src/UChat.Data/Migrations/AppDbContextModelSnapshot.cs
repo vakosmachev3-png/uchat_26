@@ -17,6 +17,62 @@ namespace UChat.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "9.0.23");
 
+            modelBuilder.Entity("UChat.Data.AttachmentData", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("UploaderId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId");
+
+                    b.HasIndex("UploaderId");
+
+                    b.ToTable("Attachments", t =>
+                        {
+                            t.HasCheckConstraint("CK_Attachments_Size", "SizeBytes > 0");
+                        });
+                });
+
+            modelBuilder.Entity("UChat.Data.ContactData", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ContactUserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("OwnerId", "ContactUserId");
+
+                    b.HasIndex("ContactUserId");
+
+                    b.ToTable("Contacts", t =>
+                        {
+                            t.HasCheckConstraint("CK_Contacts_NotSelf", "OwnerId <> ContactUserId");
+                        });
+                });
+
             modelBuilder.Entity("UChat.Data.MessageData", b =>
                 {
                     b.Property<Guid>("Id")
@@ -24,7 +80,6 @@ namespace UChat.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Content")
-                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("EditedAt")
@@ -33,7 +88,10 @@ namespace UChat.Data.Migrations
                     b.Property<bool>("IsEdited")
                         .HasColumnType("INTEGER");
 
-                    b.Property<Guid>("RecipientId")
+                    b.Property<Guid?>("RecipientId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RoomId")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("SenderId")
@@ -46,11 +104,104 @@ namespace UChat.Data.Migrations
 
                     b.HasIndex("RecipientId");
 
+                    b.HasIndex("RoomId");
+
                     b.HasIndex("SenderId");
 
                     b.HasIndex("SentAt");
 
-                    b.ToTable("Messages");
+                    b.ToTable("Messages", t =>
+                        {
+                            t.HasCheckConstraint("CK_Messages_Message_Content", "Content IS NULL OR length(trim(Content)) > 0");
+
+                            t.HasCheckConstraint("CK_Messages_Message_Target", "(RecipientId IS NULL) != (RoomId IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("UChat.Data.MessageReactionData", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Emoji")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("MessageId", "UserId", "Emoji");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("MessageReactions");
+                });
+
+            modelBuilder.Entity("UChat.Data.PinnedUserData", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("PinnedUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("OwnerId", "PinnedUserId");
+
+                    b.HasIndex("PinnedUserId");
+
+                    b.ToTable("PinnedUsers");
+                });
+
+            modelBuilder.Entity("UChat.Data.RoomData", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsPublic")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
+
+                    b.ToTable("Rooms", t =>
+                        {
+                            t.HasCheckConstraint("CK_Rooms_Name", "length(trim(Name)) > 0 AND length(Name) <= 64");
+                        });
+                });
+
+            modelBuilder.Entity("UChat.Data.RoomMemberData", b =>
+                {
+                    b.Property<Guid>("RoomId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RoomId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("RoomMembers");
                 });
 
             modelBuilder.Entity("UChat.Data.UserData", b =>
@@ -59,8 +210,22 @@ namespace UChat.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AvatarColor")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Bio")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("CreatedAt")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Email")
                         .IsRequired()
@@ -99,13 +264,54 @@ namespace UChat.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("UChat.Data.AttachmentData", b =>
+                {
+                    b.HasOne("UChat.Data.MessageData", "Message")
+                        .WithMany("Attachments")
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("UChat.Data.UserData", "Uploader")
+                        .WithMany()
+                        .HasForeignKey("UploaderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Message");
+
+                    b.Navigation("Uploader");
+                });
+
+            modelBuilder.Entity("UChat.Data.ContactData", b =>
+                {
+                    b.HasOne("UChat.Data.UserData", "ContactUser")
+                        .WithMany()
+                        .HasForeignKey("ContactUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("UChat.Data.UserData", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ContactUser");
+
+                    b.Navigation("Owner");
+                });
+
             modelBuilder.Entity("UChat.Data.MessageData", b =>
                 {
                     b.HasOne("UChat.Data.UserData", "Recipient")
                         .WithMany()
                         .HasForeignKey("RecipientId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("UChat.Data.RoomData", "Room")
+                        .WithMany()
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("UChat.Data.UserData", "Sender")
                         .WithMany()
@@ -115,7 +321,87 @@ namespace UChat.Data.Migrations
 
                     b.Navigation("Recipient");
 
+                    b.Navigation("Room");
+
                     b.Navigation("Sender");
+                });
+
+            modelBuilder.Entity("UChat.Data.MessageReactionData", b =>
+                {
+                    b.HasOne("UChat.Data.MessageData", "Message")
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("UChat.Data.UserData", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Message");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("UChat.Data.PinnedUserData", b =>
+                {
+                    b.HasOne("UChat.Data.UserData", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("UChat.Data.UserData", "PinnedUser")
+                        .WithMany()
+                        .HasForeignKey("PinnedUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Owner");
+
+                    b.Navigation("PinnedUser");
+                });
+
+            modelBuilder.Entity("UChat.Data.RoomData", b =>
+                {
+                    b.HasOne("UChat.Data.UserData", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Owner");
+                });
+
+            modelBuilder.Entity("UChat.Data.RoomMemberData", b =>
+                {
+                    b.HasOne("UChat.Data.RoomData", "Room")
+                        .WithMany("Members")
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("UChat.Data.UserData", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Room");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("UChat.Data.MessageData", b =>
+                {
+                    b.Navigation("Attachments");
+                });
+
+            modelBuilder.Entity("UChat.Data.RoomData", b =>
+                {
+                    b.Navigation("Members");
                 });
 #pragma warning restore 612, 618
         }
