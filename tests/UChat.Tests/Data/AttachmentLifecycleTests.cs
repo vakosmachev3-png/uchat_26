@@ -221,6 +221,48 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AddRoomMessage_UnusableAttachment_ThrowsAndSendsNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        IRoomRepository rooms = _scope.Repository;
+        var room = await rooms.CreateRoomAsync(_alice.Id, "media", null, true, ct);
+        Assert.NotNull(room);
+        Assert.True(await rooms.JoinRoomAsync(room.Id, _bob.Id, ct));
+        var sent = await SendFileAsync("once", ct);
+        var foreign = await TestData.UploadAsync(_bob.Id, "from bob", ct);
+        var own = await TestData.UploadAsync(_alice.Id, "fine", ct);
+
+        foreach (Guid unusable in new[] { sent.Attachments![0].Id, foreign.Id, Guid.NewGuid() })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Messages.AddRoomMessageAsync(_alice.Id, room.Id, "text", [own.Id, unusable], ct));
+        }
+
+        Assert.Empty(await Messages.GetRoomMessagesAsync(room.Id, _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task AddMessage_EmptyAttachmentIdsWithoutText_ThrowsArgumentException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Messages.AddMessageAsync(_alice.Id, _bob.Id, "   ", [], ct));
+    }
+
+    [Fact]
+    public async Task DeleteAttachment_UnsentFileByOtherUser_ReturnsFalseAndKeepsFile()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var draft = await TestData.UploadAsync(_alice.Id, "draft", ct);
+
+        Assert.False(await _storage.DeleteAsync(draft.Id, _bob.Id, ct));
+
+        Assert.Single(StoredFiles());
+        Assert.Equal("draft", await TestData.ReadAsync(await _storage.OpenReadAsync(draft.Id, _alice.Id, ct), ct));
+    }
+
+    [Fact]
     public async Task Backup_ContainsDatabaseAndUploadsAndCanBeRestored()
     {
         var ct = TestContext.Current.CancellationToken;
