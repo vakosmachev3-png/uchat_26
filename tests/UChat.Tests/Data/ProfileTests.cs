@@ -37,7 +37,7 @@ public sealed class ProfileTests : IAsyncLifetime
     }
 
     private Task<StoredAccount?> UpdateAsync(Guid id, string? username, string? email, CancellationToken ct) =>
-        Users.UpdateProfileAsync(id, username, " Alice ", email, "bio", "#ffffff", [1, 2, 3], ct);
+        Users.UpdateProfileAsync(id, username, " Alice ", email, "bio", "#ffffff", ct);
 
     [Fact]
     public async Task UpdateProfile_PersistsAllFields()
@@ -54,7 +54,6 @@ public sealed class ProfileTests : IAsyncLifetime
         Assert.Equal("Alice", fetched.DisplayName);
         Assert.Equal("bio", fetched.Bio);
         Assert.Equal("#ffffff", fetched.AvatarColor);
-        Assert.Equal(new byte[] { 1, 2, 3 }, fetched.AvatarData);
     }
 
     [Fact]
@@ -93,6 +92,21 @@ public sealed class ProfileTests : IAsyncLifetime
         Assert.Equal(_alice, await Users.FindAccountByIdAsync(_alice.Id, ct));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task UpdateProfile_EmailCanBeClearedWhenOthersHaveNone(string? email)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Assert.True(await Users.TryCreateAccountAsync(TestData.MakeAccount("no_email", ""), ct));
+
+        var updated = await UpdateAsync(_alice.Id, null, email, ct);
+
+        Assert.NotNull(updated);
+        Assert.Equal("", updated.Email);
+        Assert.Null(await Users.FindAccountByEmailAsync(_alice.Email!, ct));
+    }
+
     [Fact]
     public async Task UpdateProfile_UnknownUser_ReturnsNull()
     {
@@ -110,35 +124,26 @@ public sealed class ProfileTests : IAsyncLifetime
             DisplayName = "Carol",
             Bio = "hi",
             AvatarColor = "#000000",
-            AvatarData = [4, 5, 6]
+            AvatarUrl = "/avatars/carol.png"
         };
 
         Assert.True(await Users.TryCreateAccountAsync(carol, ct));
 
         var fetched = await Users.FindAccountByIdAsync(carol.Id, ct);
-        Assert.NotNull(fetched);
-        Assert.Equal(carol.AvatarData, fetched.AvatarData);
-        Assert.Equal(carol, fetched with { AvatarData = carol.AvatarData });
+        Assert.Equal(carol, fetched);
     }
 
     [Fact]
-    public async Task UpdateProfile_AvatarStoresImageSizedDataAndCanBeCleared()
+    public async Task UpdateProfile_NullColor_ClearsIt()
     {
         var ct = TestContext.Current.CancellationToken;
-        byte[] image = new byte[200_000];
-        Random.Shared.NextBytes(image);
+        await UpdateAsync(_alice.Id, null, _alice.Email, ct);
 
-        await Users.UpdateProfileAsync(_alice.Id, null, null, _alice.Email, null, "#123456", image, ct);
-        var withAvatar = await Users.FindAccountByIdAsync(_alice.Id, ct);
-        await Users.UpdateProfileAsync(_alice.Id, null, null, _alice.Email, null, null, null, ct);
-        var withoutAvatar = await Users.FindAccountByIdAsync(_alice.Id, ct);
+        await Users.UpdateProfileAsync(_alice.Id, null, null, _alice.Email, null, null, ct);
 
-        Assert.NotNull(withAvatar);
-        Assert.Equal("#123456", withAvatar.AvatarColor);
-        Assert.Equal(image, withAvatar.AvatarData);
-        Assert.NotNull(withoutAvatar);
-        Assert.Null(withoutAvatar.AvatarColor);
-        Assert.Null(withoutAvatar.AvatarData);
+        var fetched = await Users.FindAccountByIdAsync(_alice.Id, ct);
+        Assert.NotNull(fetched);
+        Assert.Null(fetched.AvatarColor);
     }
 
     [Fact]

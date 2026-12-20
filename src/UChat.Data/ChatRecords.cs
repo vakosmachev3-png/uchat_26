@@ -9,8 +9,9 @@ namespace UChat.Data
     string Text = "",
     bool IsEdited = false,
     DateTimeOffset? EditedAt = null,
-    StoredAttachment? Attachment = null,
-    IReadOnlyList<StoredReaction>? Reactions = null
+    IReadOnlyList<StoredAttachment>? Attachments = null,
+    IReadOnlyList<StoredReaction>? Reactions = null,
+    Guid? RoomId = null
     );
 
     public sealed record StoredAccount(
@@ -22,7 +23,7 @@ namespace UChat.Data
         string? DisplayName = null,
         string? Bio = null,
         string? AvatarColor = null,
-        byte[]? AvatarData = null
+        string? AvatarUrl = null
     );
 
     public sealed record PasswordDigest(string Salt, string Hash);
@@ -33,8 +34,27 @@ namespace UChat.Data
         string Emoji
     );
 
-    public sealed record StoredAttachment(string Url, string FileName, string ContentType, long SizeBytes);
+    public sealed record StoredAttachment(Guid Id, string FileName, string ContentType, long SizeBytes);
     public sealed record AttachmentDownload(Stream Content, StoredAttachment Attachment);
+    public sealed record AvatarDownload(Stream Content, string ContentType);
     public sealed record StoredReaction(string Emoji, int Count, IReadOnlyList<string> Usernames);
+
+    public sealed record StoredUser(
+        Guid Id,
+        string Username,
+        string? DisplayName,
+        string? AvatarColor,
+        string? AvatarUrl
+    );
+
+    public sealed record StoredRoom(
+        Guid Id,
+        string Name,
+        string? Description,
+        Guid OwnerId,
+        bool IsPublic,
+        DateTimeOffset CreatedAt,
+        IReadOnlyList<StoredUser> Members
+    );
 }
 

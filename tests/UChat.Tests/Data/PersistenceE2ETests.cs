@@ -18,6 +18,7 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
     private const string Carol = "e2e_carol";
 
     private readonly AttachmentStorage _storage = new();
+    private readonly AvatarStorage _avatars = new();
     private TempDbScope _scope = null!;
     private E2eServer _server = null!;
 
@@ -77,8 +78,9 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
     {
         var alice = await GetAccountAsync(Alice, ct);
         var bob = await GetAccountAsync(Bob, ct);
-        var saved = await _storage.SaveAsync(new MemoryStream(content), fileName, contentType, ct);
-        var message = await Messages.AddMessageAsync(alice.Id, bob.Id, text, saved, ct);
+        var saved = await _storage.SaveAsync(alice.Id, new MemoryStream(content), fileName, contentType, ct);
+        Assert.NotNull(saved);
+        var message = await Messages.AddMessageAsync(alice.Id, bob.Id, text, [saved.Id], ct);
         Assert.NotNull(message);
         return message;
     }
@@ -95,23 +97,35 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         await RegisterAsync(Alice, ct);
         await RegisterAsync(Bob, ct);
         var alice = await GetAccountAsync(Alice, ct);
-        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, "#336699", avatar, ct));
+        string? url = await _avatars.SaveAsync(alice.Id, new MemoryStream(avatar), "image/png", ct);
+        Assert.NotNull(url);
+        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, "#336699", ct));
 
         await RestartServerAsync();
 
         var withAvatar = await GetAccountAsync(Alice, ct);
         Assert.Equal("#336699", withAvatar.AvatarColor);
-        Assert.Equal(avatar, withAvatar.AvatarData);
+        Assert.Equal(url, withAvatar.AvatarUrl);
+        var download = _avatars.OpenRead(url);
+        Assert.NotNull(download);
+        Assert.Equal("image/png", download.ContentType);
+        await using (download.Content)
+        {
+            using var received = new MemoryStream();
+            await download.Content.CopyToAsync(received, ct);
+            Assert.Equal(avatar, received.ToArray());
+        }
         var bob = await GetAccountAsync(Bob, ct);
         Assert.Null(bob.AvatarColor);
-        Assert.Null(bob.AvatarData);
+        Assert.Null(bob.AvatarUrl);
 
-        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, null, null, ct));
+        Assert.True(await _avatars.DeleteAsync(alice.Id, ct));
         await RestartServerAsync();
 
         var withoutAvatar = await GetAccountAsync(Alice, ct);
-        Assert.Null(withoutAvatar.AvatarColor);
-        Assert.Null(withoutAvatar.AvatarData);
+        Assert.Null(withoutAvatar.AvatarUrl);
+        Assert.Null(_avatars.OpenRead(url));
+        Assert.Equal("#336699", withoutAvatar.AvatarColor);
         Assert.Equal("Alice", withoutAvatar.DisplayName);
         await LoginAsync(Alice, ct);
     }
@@ -186,23 +200,24 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         var carol = await GetAccountAsync(Carol, ct);
         var stored = Assert.Single(await Messages.GetConversationAsync(alice.Id, bob.Id, ct));
         Assert.Equal(sent.Id, stored.Id);
-        Assert.NotNull(stored.Attachment);
-        Assert.Equal(fileName, stored.Attachment.FileName);
-        Assert.Equal(contentType, stored.Attachment.ContentType);
-        Assert.Equal(content.Length, stored.Attachment.SizeBytes);
+        Assert.NotNull(stored.Attachments);
+        var file = Assert.Single(stored.Attachments);
+        Assert.Equal(fileName, file.FileName);
+        Assert.Equal(contentType, file.ContentType);
+        Assert.Equal(content.Length, file.SizeBytes);
 
         foreach (Guid userId in new[] { alice.Id, bob.Id })
         {
-            var download = await _storage.OpenReadAsync(stored.Attachment.Url, userId, ct);
+            var download = await _storage.OpenReadAsync(file.Id, userId, ct);
             Assert.NotNull(download);
-            Assert.Equal(stored.Attachment, download.Attachment);
+            Assert.Equal(file, download.Attachment);
             await using var stream = download.Content;
             using var received = new MemoryStream();
             await stream.CopyToAsync(received, ct);
             Assert.Equal(content, received.ToArray());
         }
 
-        Assert.Null(await _storage.OpenReadAsync(stored.Attachment.Url, carol.Id, ct));
+        Assert.Null(await _storage.OpenReadAsync(file.Id, carol.Id, ct));
 
         var bobClient = await LoginAsync(Bob, ct);
         var overHttp = Assert.Single(await bobClient.GetMessagesAsync(Alice, ct));
@@ -244,7 +259,7 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         await RestartServerAsync();
 
         var alice = await GetAccountAsync(Alice, ct);
-        Assert.Null(await _storage.OpenReadAsync(sent.Attachment!.Url, alice.Id, ct));
+        Assert.Null(await _storage.OpenReadAsync(sent.Attachments![0].Id, alice.Id, ct));
         aliceClient = await LoginAsync(Alice, ct);
         Assert.Empty(await aliceClient.GetMessagesAsync(Bob, ct));
     }
