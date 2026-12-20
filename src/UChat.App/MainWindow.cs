@@ -135,6 +135,7 @@ public sealed class MainWindow : Window
             view.SendRequested += _viewModel.SendMessageAsync;
             view.ErrorOccurred += (title, message) => ShowErrorToast(title, message);
             view.AttachmentUploadRequested += _viewModel.UploadAttachmentAsync;
+            view.AttachmentDownloadRequested = _viewModel.DownloadAttachmentAsync;
             view.EditRequested += _viewModel.EditMessageAsync;
             view.DeleteRequested += _viewModel.DeleteMessageAsync;
             view.PinChanged += (username, pinned) => _ = _viewModel.SetPinnedUserAsync(username, pinned);

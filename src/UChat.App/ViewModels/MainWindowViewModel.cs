@@ -603,6 +603,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    public Task<byte[]> DownloadAttachmentAsync(Guid id) => _api.DownloadAttachmentAsync(id, _sessionCts.Token);
+
     public async Task<AttachmentDto> UploadAttachmentAsync(string fileName, string contentType, byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
