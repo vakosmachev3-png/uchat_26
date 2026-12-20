@@ -110,7 +110,8 @@ public static class DaemonLauncher
             string fullLogPath = Path.GetFullPath(logPath ?? DefaultLogPath);
             EnsureParentDirectory(fullLogPath);
             var writer = TextWriter.Synchronized(new StreamWriter(
-                File.Open(fullLogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true });
+                File.Open(fullLogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            { AutoFlush = true });
             Console.SetOut(writer);
             Console.SetError(writer);
         }
