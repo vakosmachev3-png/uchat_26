@@ -15,6 +15,7 @@ public sealed record UserDto(string Username, string? DisplayName = null, string
 }
 public sealed record UserSearchRequest(string Query);
 
+[method: JsonConstructor]
 public sealed record UserProfileDto(
     string Username,
     string? DisplayName = null,
@@ -41,6 +42,7 @@ public sealed record UserProfileDto(
     }
 }
 
+[method: JsonConstructor]
 public sealed record UpdateProfileRequest(
     string? Username,
     string? DisplayName,
@@ -69,6 +71,7 @@ public sealed record UpdateProfileRequest(
 public sealed record PinnedUsersResponse(string[] Usernames);
 public sealed record UpdatePinnedUsersRequest(string[] Usernames);
 
+[method: JsonConstructor]
 public sealed record SendMessageRequest(
     [property: JsonPropertyName("To")] string? RecipientUsername,
     Guid? RoomId,
@@ -86,6 +89,7 @@ public sealed record SendMessageRequest(
     public string Text => Content ?? "";
 }
 
+[method: JsonConstructor]
 public sealed record MessageDto(
     Guid Id,
     string From,
