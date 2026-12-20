@@ -10,6 +10,9 @@ public static class DaemonLauncher
     private const string _foregroundFlag = "--foreground";
     private const string _readyPrefix = "--daemon-ready=";
 
+    private const int StdInputHandle = -10, StdOutputHandle = -11, StdErrorHandle = -12;
+    private const uint HandleFlagInherit = 1;
+
     public sealed record ParsedArgs(bool IsWorker, bool IsForeground, string? ReadyFile, string[] AppArgs);
 
     public static ParsedArgs ParseArgs(string[] args)
@@ -52,6 +55,10 @@ public static class DaemonLauncher
 
         if (OperatingSystem.IsWindows())
         {
+            // Worker gets private pipes instead of the caller's, so it can't keep the caller's pipes open.
+            psi.RedirectStandardInput = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
             foreach (string arg in childArgs) psi.ArgumentList.Add(arg);
         }
         else
@@ -66,29 +73,44 @@ public static class DaemonLauncher
 
         try
         {
-            using var child = Process.Start(psi);
-            if (child is null)
+            List<IntPtr> hidden = OperatingSystem.IsWindows() ? MakeStdHandlesNonInheritable() : [];
+            Process? child;
+            try
             {
-                Console.Error.WriteLine("Failed to start uchat_server daemon process.");
-                return 1;
+                child = Process.Start(psi);
+            }
+            finally
+            {
+                RestoreInheritable(hidden);
             }
 
-            long deadline = Environment.TickCount64 + (timeoutSeconds * 1000L);
-            while (Environment.TickCount64 < deadline)
+            using (child)
             {
-                if (File.Exists(readyFile)) return HandleReadyFile(readyFile, fullLogPath);
-                if (child.HasExited)
+                if (child is null)
                 {
-                    if (File.Exists(readyFile)) return HandleReadyFile(readyFile, fullLogPath);
-                    Console.Error.WriteLine($"uchat_server exited unexpectedly (exit code {child.ExitCode}). Check {fullLogPath}.");
+                    Console.Error.WriteLine("Failed to start uchat_server daemon process.");
                     return 1;
                 }
 
-                Thread.Sleep(50);
-            }
+                if (OperatingSystem.IsWindows()) child.StandardInput.Close();
 
-            Console.Error.WriteLine($"Timed out waiting for uchat_server to start. Check {fullLogPath}.");
-            return 1;
+                long deadline = Environment.TickCount64 + (timeoutSeconds * 1000L);
+                while (Environment.TickCount64 < deadline)
+                {
+                    if (File.Exists(readyFile)) return HandleReadyFile(readyFile, fullLogPath);
+                    if (child.HasExited)
+                    {
+                        if (File.Exists(readyFile)) return HandleReadyFile(readyFile, fullLogPath);
+                        Console.Error.WriteLine($"uchat_server exited unexpectedly (exit code {child.ExitCode}). Check {fullLogPath}.");
+                        return 1;
+                    }
+
+                    Thread.Sleep(50);
+                }
+
+                Console.Error.WriteLine($"Timed out waiting for uchat_server to start. Check {fullLogPath}.");
+                return 1;
+            }
         }
         finally
         {
@@ -158,6 +180,38 @@ public static class DaemonLauncher
         try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
     }
 
+    private static List<IntPtr> MakeStdHandlesNonInheritable()
+    {
+        var changed = new List<IntPtr>();
+        foreach (int id in new[] { StdInputHandle, StdOutputHandle, StdErrorHandle })
+        {
+            IntPtr h = GetStdHandle(id);
+            if (h != IntPtr.Zero && h != new IntPtr(-1)
+                && GetHandleInformation(h, out uint flags)
+                && (flags & HandleFlagInherit) != 0
+                && SetHandleInformation(h, HandleFlagInherit, 0))
+            {
+                changed.Add(h);
+            }
+        }
+
+        return changed;
+    }
+
+    private static void RestoreInheritable(List<IntPtr> handles)
+    {
+        foreach (IntPtr h in handles) SetHandleInformation(h, HandleFlagInherit, HandleFlagInherit);
+    }
+
     [DllImport("libc", SetLastError = true)]
     private static extern int setsid();
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetHandleInformation(IntPtr hObject, out uint lpdwFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
 }

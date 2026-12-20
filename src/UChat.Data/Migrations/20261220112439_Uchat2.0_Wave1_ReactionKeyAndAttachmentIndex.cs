@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -57,52 +57,60 @@ namespace UChat.Data.Migrations
 
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropForeignKey(
-                name: "FK_MessageReactions_Users_UserId",
-                table: "MessageReactions");
+            migrationBuilder.CreateTable(
+                name: "MessageReactions_Previous",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "TEXT", nullable: false),
+                    MessageId = table.Column<Guid>(type: "TEXT", nullable: false),
+                    SenderId = table.Column<Guid>(type: "TEXT", nullable: false),
+                    Emoji = table.Column<string>(type: "TEXT", maxLength: 16, nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_MessageReactions", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_MessageReactions_Messages_MessageId",
+                        column: x => x.MessageId,
+                        principalTable: "Messages",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_MessageReactions_Users_SenderId",
+                        column: x => x.SenderId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
 
-            migrationBuilder.DropIndex(
-                name: "IX_Messages_AttachmentUrl",
-                table: "Messages");
+            migrationBuilder.Sql(
+                """
+                INSERT INTO MessageReactions_Previous (Id, MessageId, SenderId, Emoji)
+                SELECT hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-' || hex(randomblob(2)) || '-' ||
+                       hex(randomblob(2)) || '-' || hex(randomblob(6)), MessageId, UserId, Emoji
+                FROM MessageReactions;
+                """);
 
-            migrationBuilder.DropPrimaryKey(
-                name: "PK_MessageReactions",
-                table: "MessageReactions");
+            migrationBuilder.DropTable(
+                name: "MessageReactions");
 
-            migrationBuilder.RenameColumn(
-                name: "UserId",
-                table: "MessageReactions",
-                newName: "SenderId");
-
-            migrationBuilder.RenameIndex(
-                name: "IX_MessageReactions_UserId",
-                table: "MessageReactions",
-                newName: "IX_MessageReactions_SenderId");
-
-            migrationBuilder.AddColumn<Guid>(
-                name: "Id",
-                table: "MessageReactions",
-                type: "TEXT",
-                nullable: false,
-                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
-
-            migrationBuilder.AddPrimaryKey(
-                name: "PK_MessageReactions",
-                table: "MessageReactions",
-                column: "Id");
+            migrationBuilder.RenameTable(
+                name: "MessageReactions_Previous",
+                newName: "MessageReactions");
 
             migrationBuilder.CreateIndex(
                 name: "IX_MessageReactions_MessageId",
                 table: "MessageReactions",
                 column: "MessageId");
 
-            migrationBuilder.AddForeignKey(
-                name: "FK_MessageReactions_Users_SenderId",
+            migrationBuilder.CreateIndex(
+                name: "IX_MessageReactions_SenderId",
                 table: "MessageReactions",
-                column: "SenderId",
-                principalTable: "Users",
-                principalColumn: "Id",
-                onDelete: ReferentialAction.Cascade);
+                column: "SenderId");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Messages_AttachmentUrl",
+                table: "Messages");
         }
     }
 }

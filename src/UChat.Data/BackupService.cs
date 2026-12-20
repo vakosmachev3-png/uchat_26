@@ -33,11 +33,11 @@ public sealed class BackupService : IBackupService
             {
                 await AddFileAsync(archive, snapshotPath, Path.GetFileName(AppDbContext.DatabasePath), cancellationToken);
 
-                foreach (string upload in ListUploads())
+                foreach (string stored in ListFiles())
                 {
                     try
                     {
-                        await AddFileAsync(archive, upload, $"{AttachmentStorage.FolderName}/{Path.GetFileName(upload)}", cancellationToken);
+                        await AddFileAsync(archive, stored, Path.GetRelativePath(AppDbContext.DatabaseDirectory, stored).Replace('\\', '/'), cancellationToken);
                     }
                     catch (FileNotFoundException)
                     {
@@ -56,12 +56,12 @@ public sealed class BackupService : IBackupService
         }
     }
 
-    private static string[] ListUploads() =>
-        Directory.Exists(AttachmentStorage.StorageDirectory)
-            ? Directory.GetFiles(AttachmentStorage.StorageDirectory)
-                .Where(f => !f.EndsWith(AttachmentStorage.PartialExtension, StringComparison.Ordinal))
-                .ToArray()
-            : [];
+    private static string[] ListFiles() =>
+        new[] { AttachmentStorage.StorageDirectory, AvatarStorage.StorageDirectory }
+            .Where(Directory.Exists)
+            .SelectMany(Directory.GetFiles)
+            .Where(f => !f.EndsWith(AttachmentStorage.PartialExtension, StringComparison.Ordinal))
+            .ToArray();
 
     private static async Task AddFileAsync(ZipArchive archive, string path, string entryName, CancellationToken cancellationToken)
     {

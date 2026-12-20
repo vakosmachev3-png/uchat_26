@@ -10,10 +10,14 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
     private TempDbScope _scope = null!;
     private readonly AttachmentStorage _storage = new();
 
-    public ValueTask InitializeAsync()
+    private StoredAccount _alice = null!;
+
+    public async ValueTask InitializeAsync()
     {
-        _scope = TempDbScope.CreateUninitialized("uchat_attachments_");
-        return ValueTask.CompletedTask;
+        var ct = TestContext.Current.CancellationToken;
+        _scope = await TempDbScope.CreateInitializedAsync("uchat_attachments_", ct);
+        _alice = TestData.MakeAccount("alice_" + TestData.Suffix());
+        Assert.True(await _scope.Repository.TryCreateAccountAsync(_alice, ct));
     }
 
     public ValueTask DisposeAsync() => _scope.DisposeAsync();
@@ -25,14 +29,15 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
 
-        var saved = await _storage.SaveAsync(Content("hello"), "notes.txt", "text/plain", ct);
+        var saved = await _storage.SaveAsync(_alice.Id, Content("hello"), "notes.txt", "text/plain", ct);
+        Assert.NotNull(saved);
 
         Assert.Equal("notes.txt", saved.FileName);
         Assert.Equal("text/plain", saved.ContentType);
         Assert.Equal(5, saved.SizeBytes);
         string file = Assert.Single(Directory.GetFiles(Path.Combine(_scope.DataDirectory, "uploads")));
         Assert.Equal("hello", await File.ReadAllTextAsync(file, ct));
-        Assert.Equal("/uploads/" + Path.GetFileName(file), saved.Url);
+        Assert.Equal(saved.Id.ToString("N"), Path.GetFileName(file));
     }
 
     [Fact]
@@ -40,10 +45,10 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
 
-        var first = await _storage.SaveAsync(Content("one"), "same.txt", "text/plain", ct);
-        var second = await _storage.SaveAsync(Content("two"), "same.txt", "text/plain", ct);
+        var first = await _storage.SaveAsync(_alice.Id, Content("one"), "same.txt", "text/plain", ct);
+        var second = await _storage.SaveAsync(_alice.Id, Content("two"), "same.txt", "text/plain", ct);
 
-        Assert.NotEqual(first.Url, second.Url);
+        Assert.NotEqual(first?.Id, second?.Id);
         Assert.Equal(2, Directory.GetFiles(AttachmentStorage.StorageDirectory).Length);
     }
 
@@ -55,10 +60,14 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
 
-        var saved = await _storage.SaveAsync(Content("x"), fileName, "text/plain", ct);
+        var saved = await _storage.SaveAsync(_alice.Id, Content("x"), fileName, "text/plain", ct);
+        Assert.NotNull(saved);
 
         Assert.Equal("evil.txt", saved.FileName);
-        Assert.Single(Directory.GetFiles(_scope.RootPath, "*", SearchOption.AllDirectories));
+        Assert.Equal(
+            Directory.GetFiles(AttachmentStorage.StorageDirectory),
+            Directory.GetFiles(_scope.RootPath, "*", SearchOption.AllDirectories)
+                .Where(f => !Path.GetFileName(f).StartsWith("uchat.db", StringComparison.Ordinal)));
         Assert.Single(Directory.GetFiles(AttachmentStorage.StorageDirectory));
     }
 
@@ -68,7 +77,7 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            _storage.SaveAsync(Content(""), "empty.txt", "text/plain", ct));
+            _storage.SaveAsync(_alice.Id, Content(""), "empty.txt", "text/plain", ct));
 
         Assert.Empty(Directory.GetFiles(AttachmentStorage.StorageDirectory));
     }
@@ -79,7 +88,8 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         using var content = new MemoryStream(new byte[AttachmentStorage.MaxFileSizeBytes]);
 
-        var saved = await _storage.SaveAsync(content, "max.bin", "application/octet-stream", ct);
+        var saved = await _storage.SaveAsync(_alice.Id, content, "max.bin", "application/octet-stream", ct);
+        Assert.NotNull(saved);
 
         Assert.Equal(20 * 1024 * 1024, saved.SizeBytes);
     }
@@ -91,7 +101,7 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
         using var content = new MemoryStream(new byte[AttachmentStorage.MaxFileSizeBytes + 1]);
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            _storage.SaveAsync(content, "big.bin", "application/octet-stream", ct));
+            _storage.SaveAsync(_alice.Id, content, "big.bin", "application/octet-stream", ct));
 
         Assert.Empty(Directory.GetFiles(AttachmentStorage.StorageDirectory));
     }
@@ -103,36 +113,40 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            _storage.SaveAsync(Content("x"), "canceled.txt", "text/plain", cts.Token));
+            _storage.SaveAsync(_alice.Id, Content("x"), "canceled.txt", "text/plain", cts.Token));
 
         Assert.Empty(Directory.GetFiles(AttachmentStorage.StorageDirectory));
     }
 
     [Fact]
-    public async Task Delete_RemovesFileOnce()
+    public async Task Save_UnknownUploader_ReturnsNullAndLeavesNoFile()
     {
         var ct = TestContext.Current.CancellationToken;
-        var saved = await _storage.SaveAsync(Content("bye"), "a.txt", "text/plain", ct);
 
-        Assert.True(_storage.Delete(saved.Url));
-        Assert.False(_storage.Delete(saved.Url));
+        Assert.Null(await _storage.SaveAsync(Guid.NewGuid(), Content("x"), "a.txt", "text/plain", ct));
+
         Assert.Empty(Directory.GetFiles(AttachmentStorage.StorageDirectory));
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("/uploads/")]
-    [InlineData("/uploads/../uchat.db")]
-    [InlineData("/uploads/..\\uchat.db")]
-    [InlineData("/uploads/00000000000000000000000000000000")]
-    [InlineData("https://example.test/file.png")]
-    public async Task InvalidOrUnknownUrl_IsNotResolved(string url)
+    [Fact]
+    public async Task Delete_UnsentFile_RemovesItOnce()
     {
         var ct = TestContext.Current.CancellationToken;
-        await _scope.Repository.InitializeAsync(ct);
+        var saved = await TestData.UploadAsync(_alice.Id, "bye", ct);
 
-        Assert.Null(await _storage.OpenReadAsync(url, Guid.NewGuid(), ct));
-        Assert.False(_storage.Delete(url));
-        Assert.True(File.Exists(_scope.DbPath));
+        Assert.True(await _storage.DeleteAsync(saved.Id, _alice.Id, ct));
+        Assert.False(await _storage.DeleteAsync(saved.Id, _alice.Id, ct));
+        Assert.Empty(Directory.GetFiles(AttachmentStorage.StorageDirectory));
+        Assert.Null(await _storage.OpenReadAsync(saved.Id, _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task UnknownId_IsNotFound()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Null(await _storage.OpenReadAsync(Guid.NewGuid(), _alice.Id, ct));
+        Assert.False(await _storage.DeleteAsync(Guid.NewGuid(), _alice.Id, ct));
+        Assert.False(_storage.DeleteFile(Guid.NewGuid()));
     }
 }

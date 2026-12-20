@@ -602,7 +602,7 @@ public sealed class MessageTests : IAsyncLifetime
                 _alice.Id,
                 _bob.Id,
                 "Should not save",
-                new StoredAttachment("/uploads/cancel", "c.txt", "text/plain", 1),
+                [Guid.NewGuid()],
                 cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Messages.GetMessageAsync(msg.Id, cts.Token));

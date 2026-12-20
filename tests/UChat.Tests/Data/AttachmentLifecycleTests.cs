@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Text;
 using UChat.Data;
 using Xunit;
 
@@ -43,16 +42,18 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
             await _scope.DisposeAsync();
     }
 
-    private Task<StoredAttachment> SaveAsync(string content, CancellationToken ct) =>
-        _storage.SaveAsync(new MemoryStream(Encoding.UTF8.GetBytes(content)), "file.txt", "text/plain", ct);
-
-    private async Task<ChatMessage> SendFileAsync(string content, CancellationToken ct)
+    private async Task<ChatMessage> SendFilesAsync(string? text, CancellationToken ct, params string[] contents)
     {
-        var message = await Messages.AddMessageAsync(_alice.Id, _bob.Id, null, await SaveAsync(content, ct), ct);
+        var ids = new List<Guid>();
+        foreach (string content in contents)
+            ids.Add((await TestData.UploadAsync(_alice.Id, content, ct)).Id);
+        var message = await Messages.AddMessageAsync(_alice.Id, _bob.Id, text, ids, ct);
         Assert.NotNull(message);
-        Assert.NotNull(message.Attachment);
+        Assert.Equal(contents.Length, message.Attachments?.Count);
         return message;
     }
+
+    private Task<ChatMessage> SendFileAsync(string content, CancellationToken ct) => SendFilesAsync(null, ct, content);
 
     private static string[] StoredFiles() => Directory.GetFiles(AttachmentStorage.StorageDirectory);
 
@@ -64,11 +65,9 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
 
         foreach (Guid userId in new[] { _alice.Id, _bob.Id })
         {
-            var download = await _storage.OpenReadAsync(message.Attachment!.Url, userId, ct);
-            Assert.NotNull(download);
-            Assert.Equal(message.Attachment, download.Attachment);
-            using var reader = new StreamReader(download.Content);
-            Assert.Equal("secret", await reader.ReadToEndAsync(ct));
+            var download = await _storage.OpenReadAsync(message.Attachments![0].Id, userId, ct);
+            Assert.Equal("secret", await TestData.ReadAsync(download, ct));
+            Assert.Equal(message.Attachments[0], download!.Attachment);
         }
     }
 
@@ -78,18 +77,78 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         var message = await SendFileAsync("secret", ct);
 
-        Assert.Null(await _storage.OpenReadAsync(message.Attachment!.Url, _carol.Id, ct));
-        Assert.Null(await _storage.OpenReadAsync(message.Attachment.Url, Guid.NewGuid(), ct));
-        Assert.Null(await _storage.OpenReadAsync(message.Attachment.Url, Guid.Empty, ct));
+        Assert.Null(await _storage.OpenReadAsync(message.Attachments![0].Id, _carol.Id, ct));
+        Assert.Null(await _storage.OpenReadAsync(message.Attachments![0].Id, Guid.NewGuid(), ct));
+        Assert.Null(await _storage.OpenReadAsync(message.Attachments![0].Id, Guid.Empty, ct));
     }
 
     [Fact]
-    public async Task Download_FileNotAttachedToMessage_ReturnsNull()
+    public async Task Download_FileNotSentYet_IsAvailableOnlyToUploader()
     {
         var ct = TestContext.Current.CancellationToken;
-        var saved = await SaveAsync("not sent", ct);
+        var saved = await TestData.UploadAsync(_alice.Id, "draft", ct);
 
-        Assert.Null(await _storage.OpenReadAsync(saved.Url, _alice.Id, ct));
+        Assert.Equal("draft", await TestData.ReadAsync(await _storage.OpenReadAsync(saved.Id, _alice.Id, ct), ct));
+        Assert.Null(await _storage.OpenReadAsync(saved.Id, _bob.Id, ct));
+    }
+
+    [Fact]
+    public async Task Download_RoomFile_FollowsCurrentMembership()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        IRoomRepository rooms = _scope.Repository;
+        var room = await rooms.CreateRoomAsync(_alice.Id, "files", null, false, ct);
+        Assert.NotNull(room);
+        Assert.True(await rooms.AddRoomMemberAsync(room.Id, _bob.Id, ct));
+        var file = await TestData.UploadAsync(_bob.Id, "room file", ct);
+        Assert.NotNull(await Messages.AddRoomMessageAsync(_bob.Id, room.Id, null, [file.Id], ct));
+
+        Assert.Equal("room file", await TestData.ReadAsync(await _storage.OpenReadAsync(file.Id, _alice.Id, ct), ct));
+        Assert.Null(await _storage.OpenReadAsync(file.Id, _carol.Id, ct));
+
+        Assert.True(await rooms.AddRoomMemberAsync(room.Id, _carol.Id, ct));
+        Assert.Equal("room file", await TestData.ReadAsync(await _storage.OpenReadAsync(file.Id, _carol.Id, ct), ct));
+
+        Assert.True(await rooms.RemoveRoomMemberAsync(room.Id, _bob.Id, ct));
+        Assert.Null(await _storage.OpenReadAsync(file.Id, _bob.Id, ct));
+    }
+
+    [Fact]
+    public async Task SeveralFiles_AreKeptInUploadOrderAndDeletedWithMessage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var message = await SendFilesAsync("three files", ct, "a", "bb", "ccc");
+
+        var fetched = await Messages.GetMessageAsync(message.Id, ct);
+
+        Assert.NotNull(fetched);
+        Assert.Equal([1, 2, 3], fetched.Attachments!.Select(a => a.SizeBytes));
+        Assert.Equal(message.Attachments, fetched.Attachments);
+        Assert.Equal(3, StoredFiles().Length);
+
+        Assert.True(await Messages.DeleteMessageAsync(message.Id, _alice.Id, ct));
+
+        Assert.Empty(StoredFiles());
+        foreach (var file in message.Attachments!)
+            Assert.Null(await _storage.OpenReadAsync(file.Id, _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task DeleteAttachment_OnlyUploaderAndNeverLeavesAnEmptyMessage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var message = await SendFilesAsync(null, ct, "first", "second");
+        Guid first = message.Attachments![0].Id;
+        Guid second = message.Attachments[1].Id;
+
+        Assert.False(await _storage.DeleteAsync(first, _bob.Id, ct));
+        Assert.True(await _storage.DeleteAsync(first, _alice.Id, ct));
+        Assert.False(await _storage.DeleteAsync(second, _alice.Id, ct));
+
+        var fetched = await Messages.GetMessageAsync(message.Id, ct);
+        Assert.NotNull(fetched);
+        Assert.Equal(second, Assert.Single(fetched.Attachments!).Id);
+        Assert.Single(StoredFiles());
     }
 
     [Fact]
@@ -102,7 +161,7 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         Assert.True(await Messages.DeleteMessageAsync(victim.Id, _alice.Id, ct));
 
         string file = Assert.Single(StoredFiles());
-        Assert.EndsWith(Path.GetFileName(file), sibling.Attachment!.Url, StringComparison.Ordinal);
+        Assert.Equal(sibling.Attachments![0].Id.ToString("N"), Path.GetFileName(file));
     }
 
     [Fact]
@@ -121,7 +180,7 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         var message = await SendFileAsync("busy", ct);
-        var download = await _storage.OpenReadAsync(message.Attachment!.Url, _bob.Id, ct);
+        var download = await _storage.OpenReadAsync(message.Attachments![0].Id, _bob.Id, ct);
         Assert.NotNull(download);
 
         await using (download.Content)
@@ -144,28 +203,63 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AddMessage_FileOfAnotherMessage_Throws()
+    public async Task AddMessage_FileThatCannotBeUsed_ThrowsAndSendsNothing()
     {
         var ct = TestContext.Current.CancellationToken;
-        var message = await SendFileAsync("once", ct);
+        var sent = await SendFileAsync("once", ct);
+        var foreign = await TestData.UploadAsync(_bob.Id, "from bob", ct);
+        var own = await TestData.UploadAsync(_alice.Id, "fine", ct);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Messages.AddMessageAsync(_carol.Id, _alice.Id, "mine now", message.Attachment, ct));
+        foreach (Guid unusable in new[] { sent.Attachments![0].Id, foreign.Id, Guid.NewGuid() })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Messages.AddMessageAsync(_alice.Id, _bob.Id, "text", [own.Id, unusable], ct));
+        }
+
+        Assert.Single(await Messages.GetConversationAsync(_alice.Id, _bob.Id, ct));
+        Assert.NotNull(await Messages.AddMessageAsync(_alice.Id, _bob.Id, null, [own.Id, own.Id], ct));
     }
 
     [Fact]
-    public async Task OversizedAttachmentOrAvatar_Throws()
+    public async Task AddRoomMessage_UnusableAttachment_ThrowsAndSendsNothing()
     {
         var ct = TestContext.Current.CancellationToken;
-        var attachment = new StoredAttachment("/uploads/a", "a.bin", "application/octet-stream", AttachmentStorage.MaxFileSizeBytes + 1);
-        byte[] avatar = new byte[AttachmentStorage.MaxFileSizeBytes + 1];
+        IRoomRepository rooms = _scope.Repository;
+        var room = await rooms.CreateRoomAsync(_alice.Id, "media", null, true, ct);
+        Assert.NotNull(room);
+        Assert.True(await rooms.JoinRoomAsync(room.Id, _bob.Id, ct));
+        var sent = await SendFileAsync("once", ct);
+        var foreign = await TestData.UploadAsync(_bob.Id, "from bob", ct);
+        var own = await TestData.UploadAsync(_alice.Id, "fine", ct);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            Messages.AddMessageAsync(_alice.Id, _bob.Id, "big", attachment, ct));
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            Users.UpdateProfileAsync(_alice.Id, null, null, _alice.Email, null, null, avatar, ct));
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            Users.TryCreateAccountAsync(TestData.MakeAccount("big_" + TestData.Suffix()) with { AvatarData = avatar }, ct));
+        foreach (Guid unusable in new[] { sent.Attachments![0].Id, foreign.Id, Guid.NewGuid() })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Messages.AddRoomMessageAsync(_alice.Id, room.Id, "text", [own.Id, unusable], ct));
+        }
+
+        Assert.Empty(await Messages.GetRoomMessagesAsync(room.Id, _alice.Id, ct));
+    }
+
+    [Fact]
+    public async Task AddMessage_EmptyAttachmentIdsWithoutText_ThrowsArgumentException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Messages.AddMessageAsync(_alice.Id, _bob.Id, "   ", [], ct));
+    }
+
+    [Fact]
+    public async Task DeleteAttachment_UnsentFileByOtherUser_ReturnsFalseAndKeepsFile()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var draft = await TestData.UploadAsync(_alice.Id, "draft", ct);
+
+        Assert.False(await _storage.DeleteAsync(draft.Id, _bob.Id, ct));
+
+        Assert.Single(StoredFiles());
+        Assert.Equal("draft", await TestData.ReadAsync(await _storage.OpenReadAsync(draft.Id, _alice.Id, ct), ct));
     }
 
     [Fact]
@@ -174,6 +268,8 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         var message = await SendFileAsync("backed up", ct);
         await File.WriteAllTextAsync(Path.Combine(AttachmentStorage.StorageDirectory, "unfinished.tmp"), "x", ct);
+        string? avatar = await new AvatarStorage().SaveAsync(_alice.Id, new MemoryStream([1]), "image/png", ct);
+        Assert.NotNull(avatar);
         string destination = Path.Combine(_scope.RootPath, "backups");
 
         string backup = await new BackupService().CreateBackupAsync(destination, ct);
@@ -182,7 +278,7 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         string restored = Path.Combine(_scope.RootPath, "restored");
         ZipFile.ExtractToDirectory(backup, restored);
         Assert.Equal(
-            ["uchat.db", message.Attachment!.Url.TrimStart('/')],
+            [avatar.TrimStart('/'), "uchat.db", $"uploads/{message.Attachments![0].Id:N}"],
             Directory.GetFiles(restored, "*", SearchOption.AllDirectories)
                 .Select(f => Path.GetRelativePath(restored, f).Replace('\\', '/'))
                 .Order(StringComparer.Ordinal));
@@ -191,11 +287,9 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         Environment.SetEnvironmentVariable("UCHAT_DATA", restored);
 
         var restoredMessage = Assert.Single(await Messages.GetConversationAsync(_alice.Id, _bob.Id, ct));
-        Assert.Equal(message.Attachment, restoredMessage.Attachment);
-        var download = await _storage.OpenReadAsync(message.Attachment.Url, _bob.Id, ct);
-        Assert.NotNull(download);
-        using var reader = new StreamReader(download.Content);
-        Assert.Equal("backed up", await reader.ReadToEndAsync(ct));
+        Assert.Equal(message.Attachments, restoredMessage.Attachments);
+        var download = await _storage.OpenReadAsync(message.Attachments![0].Id, _bob.Id, ct);
+        Assert.Equal("backed up", await TestData.ReadAsync(download, ct));
     }
 
     [Fact]
@@ -211,12 +305,15 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
 
     private sealed class FailingStorage : IAttachmentStorage
     {
-        public Task<StoredAttachment> SaveAsync(Stream content, string fileName, string contentType, CancellationToken cancellationToken = default) =>
+        public Task<StoredAttachment?> SaveAsync(Guid uploaderId, Stream content, string fileName, string contentType, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<AttachmentDownload?> OpenReadAsync(string url, Guid userId, CancellationToken cancellationToken = default) =>
+        public Task<AttachmentDownload?> OpenReadAsync(Guid attachmentId, Guid userId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public bool Delete(string url) => throw new IOException("locked");
+        public Task<bool> DeleteAsync(Guid attachmentId, Guid userId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public bool DeleteFile(Guid attachmentId) => throw new IOException("locked");
     }
 }

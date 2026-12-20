@@ -10,8 +10,6 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     private const int SqliteConstraintCheck = 275;
     private const int SqliteConstraintPrimaryKey = 1555;
 
-    private static readonly StoredAttachment Photo = new("/uploads/photo", "photo.png", "image/png", 42);
-
     private TempDbScope _scope = null!;
     private IUserRepository Users => _scope.Repository;
     private IMessageRepository Messages => _scope.Repository;
@@ -50,6 +48,9 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
         return message;
     }
 
+    private static Task<StoredAttachment> UploadPhotoAsync(StoredAccount uploader, CancellationToken ct) =>
+        TestData.UploadAsync(uploader.Id, "photo", ct, "photo.png", "image/png");
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -58,37 +59,39 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
 
-        var created = await Messages.AddMessageAsync(_alice.Id, _bob.Id, text, Photo, ct);
+        var photo = await UploadPhotoAsync(_alice, ct);
+
+        var created = await Messages.AddMessageAsync(_alice.Id, _bob.Id, text, [photo.Id], ct);
 
         Assert.NotNull(created);
         Assert.Equal("", created.Text);
-        Assert.Equal(Photo, created.Attachment);
+        Assert.Equal([photo], created.Attachments);
         var fetched = await Messages.GetMessageAsync(created.Id, ct);
         Assert.NotNull(fetched);
         Assert.Equal("", fetched.Text);
-        Assert.Equal(Photo, fetched.Attachment);
+        Assert.Equal([photo], fetched.Attachments);
     }
 
     [Fact]
-    public async Task AddMessage_DuplicateAttachmentUrl_ThrowsInvalidOperationException()
+    public async Task AddMessage_DuplicateAttachment_ThrowsInvalidOperationException()
     {
         var ct = TestContext.Current.CancellationToken;
-        var dup = new StoredAttachment("/uploads/dup_" + TestData.Suffix(), "a.png", "image/png", 10);
+        var dup = await UploadPhotoAsync(_alice, ct);
 
-        Assert.NotNull(await Messages.AddMessageAsync(_alice.Id, _bob.Id, "first", dup, ct));
+        Assert.NotNull(await Messages.AddMessageAsync(_alice.Id, _bob.Id, "first", [dup.Id], ct));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Messages.AddMessageAsync(_alice.Id, _bob.Id, "second", dup, ct));
+            Messages.AddMessageAsync(_alice.Id, _bob.Id, "second", [dup.Id], ct));
     }
 
     [Fact]
     public async Task AddMessage_AttachmentWithUnknownUsers_ReturnsNull()
     {
         var ct = TestContext.Current.CancellationToken;
-        var att = new StoredAttachment("/uploads/ghost_" + TestData.Suffix(), "g.png", "image/png", 10);
+        var att = await UploadPhotoAsync(_alice, ct);
 
-        Assert.Null(await Messages.AddMessageAsync(Guid.NewGuid(), _bob.Id, "att", att, ct));
-        Assert.Null(await Messages.AddMessageAsync(_alice.Id, Guid.NewGuid(), "att", att, ct));
+        Assert.Null(await Messages.AddMessageAsync(Guid.NewGuid(), _bob.Id, "att", [att.Id], ct));
+        Assert.Null(await Messages.AddMessageAsync(_alice.Id, Guid.NewGuid(), "att", [att.Id], ct));
     }
 
     [Fact]
@@ -96,7 +99,8 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         var plain = await SendAsync("plain", ct);
-        var withPhoto = await Messages.AddMessageAsync(_bob.Id, _alice.Id, "look", Photo, ct);
+        var photo = await UploadPhotoAsync(_bob, ct);
+        var withPhoto = await Messages.AddMessageAsync(_bob.Id, _alice.Id, "look", [photo.Id], ct);
         Assert.NotNull(withPhoto);
         await Messages.ToggleReactionAsync(withPhoto.Id, _alice.Id, "👍", ct);
         await Messages.ToggleReactionAsync(withPhoto.Id, _bob.Id, "👍", ct);
@@ -104,12 +108,13 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
         var conversation = await Messages.GetConversationAsync(_alice.Id, _bob.Id, ct);
 
         var first = Assert.Single(conversation, m => m.Id == plain.Id);
-        Assert.Null(first.Attachment);
+        Assert.NotNull(first.Attachments);
+        Assert.Empty(first.Attachments);
         Assert.NotNull(first.Reactions);
         Assert.Empty(first.Reactions);
         var second = Assert.Single(conversation, m => m.Id == withPhoto.Id);
         Assert.Equal("look", second.Text);
-        Assert.Equal(Photo, second.Attachment);
+        Assert.Equal([photo], second.Attachments);
         Assert.NotNull(second.Reactions);
         var reaction = Assert.Single(second.Reactions);
         Assert.Equal("👍", reaction.Emoji);
@@ -147,6 +152,41 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
         Assert.Equal(2, result.Count);
         Assert.Equal([_alice.Username], Assert.Single(result, r => r.Emoji == "👍").Usernames);
         Assert.Equal([_bob.Username], Assert.Single(result, r => r.Emoji == "🔥").Usernames);
+    }
+
+    [Fact]
+    public async Task ToggleReaction_SimultaneousCalls_AreAppliedOneAfterAnother()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var message = await SendAsync("race", ct);
+
+        for (int i = 0; i < 20; i++)
+        {
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+                Task.Run(() => Messages.ToggleReactionAsync(message.Id, _bob.Id, "👍", ct), ct)));
+        }
+
+        var fetched = await Messages.GetMessageAsync(message.Id, ct);
+        Assert.NotNull(fetched);
+        Assert.Empty(fetched.Reactions!);
+    }
+
+    [Fact]
+    public async Task Reactions_UsernamesAreSortedLikeOtherUserLists()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var message = await SendAsync("sorting", ct);
+        foreach (string username in new[] { "a_b", "a0b" })
+        {
+            var account = TestData.MakeAccount(username);
+            Assert.True(await Users.TryCreateAccountAsync(account, ct));
+            Assert.NotNull(await Messages.ToggleReactionAsync(message.Id, account.Id, "👍", ct));
+        }
+
+        var fetched = await Messages.GetMessageAsync(message.Id, ct);
+
+        Assert.NotNull(fetched);
+        Assert.Equal(["a0b", "a_b"], Assert.Single(fetched.Reactions!).Usernames);
     }
 
     [Fact]
@@ -202,7 +242,7 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
         Assert.Null(await Messages.ToggleReactionAsync(message.Id, Guid.NewGuid(), "👍", ct));
     }
 
-    [Fact(Skip = "Known concurrency gap: parallel identical ToggleReactionAsync calls can hit SQLITE_CONSTRAINT_PRIMARYKEY (1555).")]
+    [Fact]
     public async Task ToggleReaction_ConcurrentIdenticalAdds_DoesNotThrow()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -217,7 +257,8 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     public async Task EditMessage_KeepsAttachmentAndReactions()
     {
         var ct = TestContext.Current.CancellationToken;
-        var message = await Messages.AddMessageAsync(_alice.Id, _bob.Id, "before", Photo, ct);
+        var photo = await UploadPhotoAsync(_alice, ct);
+        var message = await Messages.AddMessageAsync(_alice.Id, _bob.Id, "before", [photo.Id], ct);
         Assert.NotNull(message);
         await Messages.ToggleReactionAsync(message.Id, _bob.Id, "👍", ct);
 
@@ -225,7 +266,7 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
 
         Assert.NotNull(edited);
         Assert.Equal("after", edited.Text);
-        Assert.Equal(Photo, edited.Attachment);
+        Assert.Equal([photo], edited.Attachments);
         Assert.NotNull(edited.Reactions);
         Assert.Single(edited.Reactions);
     }
@@ -264,29 +305,45 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(null, null, null, null, null)]
-    [InlineData("text", "/uploads/a", null, null, null)]
-    [InlineData(null, "/uploads/a", "a.txt", "text/plain", 0)]
-    public async Task Messages_CheckConstraintsRejectInvalidRows(
-        string? content, string? url, string? name, string? contentType, int? size)
+    [InlineData(false, false, "text")]
+    [InlineData(true, true, "text")]
+    [InlineData(true, false, "   ")]
+    public async Task Messages_CheckConstraintsRejectInvalidRows(bool hasRecipient, bool hasRoom, string content)
     {
         var ct = TestContext.Current.CancellationToken;
+        var room = await _scope.Repository.CreateRoomAsync(_alice.Id, "room", null, true, ct);
+        Assert.NotNull(room);
+
+        var ex = await Assert.ThrowsAsync<SqliteException>(() => InsertRawMessageAsync(
+            hasRecipient ? _bob.Id : null, hasRoom ? room.Id : null, content, ct));
+
+        Assert.Equal(SqliteConstraintCheck, ex.SqliteExtendedErrorCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Messages_WithExactlyOneTarget_AreAccepted(bool toRoom)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var room = await _scope.Repository.CreateRoomAsync(_alice.Id, "room", null, true, ct);
+        Assert.NotNull(room);
+
+        Assert.Equal(1, await InsertRawMessageAsync(toRoom ? null : _bob.Id, toRoom ? room.Id : null, "text", ct));
+    }
+
+    private async Task<int> InsertRawMessageAsync(Guid? recipientId, Guid? roomId, string content, CancellationToken ct)
+    {
         await using var connection = await _scope.OpenConnectionAsync(cancellationToken: ct);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "INSERT INTO Messages (Id, SenderId, RecipientId, Content, SentAt, IsEdited, " +
-            "AttachmentUrl, AttachmentName, AttachmentContentType, AttachmentSizeBytes) " +
-            "VALUES ($id, $sender, $recipient, $content, 1, 0, $url, $name, $type, $size);";
+            "INSERT INTO Messages (Id, SenderId, RecipientId, RoomId, Content, SentAt, IsEdited) " +
+            "VALUES ($id, $sender, $recipient, $room, $content, 1, 0);";
         command.Parameters.AddWithValue("$id", TempDbScope.ToSqliteGuid(Guid.NewGuid()));
         command.Parameters.AddWithValue("$sender", TempDbScope.ToSqliteGuid(_alice.Id));
-        command.Parameters.AddWithValue("$recipient", TempDbScope.ToSqliteGuid(_bob.Id));
-        command.Parameters.AddWithValue("$content", (object?)content ?? DBNull.Value);
-        command.Parameters.AddWithValue("$url", (object?)url ?? DBNull.Value);
-        command.Parameters.AddWithValue("$name", (object?)name ?? DBNull.Value);
-        command.Parameters.AddWithValue("$type", (object?)contentType ?? DBNull.Value);
-        command.Parameters.AddWithValue("$size", (object?)size ?? DBNull.Value);
-
-        var ex = await Assert.ThrowsAsync<SqliteException>(() => command.ExecuteNonQueryAsync(ct));
-        Assert.Equal(SqliteConstraintCheck, ex.SqliteExtendedErrorCode);
+        command.Parameters.AddWithValue("$recipient", recipientId is { } r ? TempDbScope.ToSqliteGuid(r) : DBNull.Value);
+        command.Parameters.AddWithValue("$room", roomId is { } o ? TempDbScope.ToSqliteGuid(o) : DBNull.Value);
+        command.Parameters.AddWithValue("$content", content);
+        return await command.ExecuteNonQueryAsync(ct);
     }
 }

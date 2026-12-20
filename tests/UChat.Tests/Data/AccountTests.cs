@@ -246,7 +246,7 @@ public sealed class AccountTests : IAsyncLifetime
         Assert.Null(acc.DisplayName);
         Assert.Null(acc.Bio);
         Assert.Null(acc.AvatarColor);
-        Assert.Null(acc.AvatarData);
+        Assert.Null(acc.AvatarUrl);
     }
 
     [Fact]
@@ -411,7 +411,7 @@ public sealed class AccountTests : IAsyncLifetime
             () => Users.GetAllUsersAsync(cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Users.UpdateProfileAsync(
-                _alice.Id, "cancel_u_" + _s, "Canceled", _alice.Email, "bio", "#000000", null, cts.Token));
+                _alice.Id, "cancel_u_" + _s, "Canceled", _alice.Email, "bio", "#000000", cts.Token));
 
         Assert.Equal(_alice, await Users.FindAccountByIdAsync(_alice.Id, ct));
     }
