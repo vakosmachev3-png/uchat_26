@@ -292,6 +292,10 @@ public sealed class ApiClientTests
     [Theory]
     [InlineData("logout")]
     [InlineData("users")]
+    [InlineData("profile")]
+    [InlineData("updateProfile")]
+    [InlineData("pinned")]
+    [InlineData("updatePinned")]
     [InlineData("messages")]
     [InlineData("send")]
     [InlineData("edit")]
@@ -305,6 +309,14 @@ public sealed class ApiClientTests
         {
             "logout" => client.LogoutAsync(TestContext.Current.CancellationToken),
             "users" => client.GetUsersAsync(TestContext.Current.CancellationToken),
+            "profile" => client.GetUserProfileAsync("alice", TestContext.Current.CancellationToken),
+            "updateProfile" => client.UpdateMyProfileAsync(
+                new UpdateProfileRequest("alice", null, null, null, null, null),
+                TestContext.Current.CancellationToken),
+            "pinned" => client.GetPinnedUsersAsync(TestContext.Current.CancellationToken),
+            "updatePinned" => client.UpdatePinnedUsersAsync(
+                new UpdatePinnedUsersRequest(["bob"]),
+                TestContext.Current.CancellationToken),
             "messages" => client.GetMessagesAsync("bob", TestContext.Current.CancellationToken),
             "send" => client.SendMessageAsync(new SendMessageRequest("bob", "hi"), TestContext.Current.CancellationToken),
             "edit" => client.EditMessageAsync(SampleMessageId, new EditMessageRequest("hi"), TestContext.Current.CancellationToken),
@@ -320,6 +332,9 @@ public sealed class ApiClientTests
     [Theory]
     [InlineData("register", "request")]
     [InlineData("login", "request")]
+    [InlineData("profile", "username")]
+    [InlineData("updateProfile", "request")]
+    [InlineData("updatePinned", "request")]
     [InlineData("messages", "username")]
     [InlineData("send", "request")]
     [InlineData("edit", "request")]
@@ -332,6 +347,9 @@ public sealed class ApiClientTests
         {
             "register" => client.RegisterAsync(null!, TestContext.Current.CancellationToken),
             "login" => client.LoginAsync(null!, TestContext.Current.CancellationToken),
+            "profile" => client.GetUserProfileAsync(null!, TestContext.Current.CancellationToken),
+            "updateProfile" => client.UpdateMyProfileAsync(null!, TestContext.Current.CancellationToken),
+            "updatePinned" => client.UpdatePinnedUsersAsync(null!, TestContext.Current.CancellationToken),
             "messages" => client.GetMessagesAsync(null!, TestContext.Current.CancellationToken),
             "send" => client.SendMessageAsync(null!, TestContext.Current.CancellationToken),
             "edit" => client.EditMessageAsync(SampleMessageId, null!, TestContext.Current.CancellationToken),
@@ -339,6 +357,29 @@ public sealed class ApiClientTests
         });
 
         Assert.Equal(expectedParam, ex.ParamName);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData("profile", "")]
+    [InlineData("profile", "   ")]
+    [InlineData("messages", "")]
+    [InlineData("messages", "   ")]
+    public async Task UsernameEndpoints_WithEmptyOrWhitespaceWhileUnauthenticated_ThrowArgumentExceptionBeforeAuthCheck(
+        string action,
+        string username)
+    {
+        var (client, handler) = CreateClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.OK)));
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => action switch
+        {
+            "profile" => client.GetUserProfileAsync(username, TestContext.Current.CancellationToken),
+            "messages" => client.GetMessagesAsync(username, TestContext.Current.CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        });
+
+        Assert.Equal("username", ex.ParamName);
         Assert.Equal(0, handler.CallCount);
     }
 
@@ -373,6 +414,22 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task GetUsersAsync_DeserializesOptionalDisplayNameAndEmail()
+    {
+        UserDto[] expected =
+        [
+            new("alice", "Alice A", "alice@example.com"),
+            new("bob")
+        ];
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var users = await client.GetUsersAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, users);
+    }
+
+    [Fact]
     public async Task GetUsersAsync_HandlesEmptyArray()
     {
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
@@ -381,6 +438,161 @@ public sealed class ApiClientTests
         var users = await client.GetUsersAsync(TestContext.Current.CancellationToken);
 
         Assert.Empty(users);
+    }
+
+    [Fact]
+    public async Task GetUserProfileAsync_EscapesUsernameAndReturnsProfileWithAvatarData()
+    {
+        byte[] avatar = [1, 2, 3, 255];
+        var expected = new UserProfileDto("Олексій/a", "Oleksii", "oleksii@example.com", "Bio text", "#123456", avatar);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var profile = await client.GetUserProfileAsync("Олексій/a", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Get, handler.LastMethod);
+        Assert.Equal("/api/users/%D0%9E%D0%BB%D0%B5%D0%BA%D1%81%D1%96%D0%B9%2Fa/profile", handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Equal(expected.Username, profile.Username);
+        Assert.Equal(expected.DisplayName, profile.DisplayName);
+        Assert.Equal(expected.Email, profile.Email);
+        Assert.Equal(expected.Bio, profile.Bio);
+        Assert.Equal(expected.AvatarColor, profile.AvatarColor);
+        Assert.Equal(expected.AvatarData, profile.AvatarData);
+    }
+
+    [Fact]
+    public async Task GetUserProfileAsync_HandlesNullOptionalFields()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("""{"username":"bob"}""")));
+
+        var profile = await client.GetUserProfileAsync("bob", TestContext.Current.CancellationToken);
+
+        Assert.Equal("bob", profile.Username);
+        Assert.Null(profile.DisplayName);
+        Assert.Null(profile.Email);
+        Assert.Null(profile.Bio);
+        Assert.Null(profile.AvatarColor);
+        Assert.Null(profile.AvatarData);
+    }
+
+    [Fact]
+    public async Task UpdateMyProfileAsync_PutsCamelCasePayloadWithBearerAndReturnsProfile()
+    {
+        byte[] avatar = [9, 8, 7, 250];
+        var request = new UpdateProfileRequest("alice", "Alice New", "alice@example.com", "Updated bio", "#654321", avatar);
+        var expected = new UserProfileDto("alice", "Alice New", "alice@example.com", "Updated bio", "#654321", avatar);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.UpdateMyProfileAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Put, handler.LastMethod);
+        Assert.Equal(ApiRoutes.MyProfile, handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal("alice", body.RootElement.GetProperty("username").GetString());
+        Assert.Equal("Alice New", body.RootElement.GetProperty("displayName").GetString());
+        Assert.Equal("alice@example.com", body.RootElement.GetProperty("email").GetString());
+        Assert.Equal("Updated bio", body.RootElement.GetProperty("bio").GetString());
+        Assert.Equal("#654321", body.RootElement.GetProperty("avatarColor").GetString());
+        Assert.Equal(Convert.ToBase64String(avatar), body.RootElement.GetProperty("avatarData").GetString());
+
+        Assert.Equal(expected.Username, result.Username);
+        Assert.Equal(expected.DisplayName, result.DisplayName);
+        Assert.Equal(expected.Email, result.Email);
+        Assert.Equal(expected.Bio, result.Bio);
+        Assert.Equal(expected.AvatarColor, result.AvatarColor);
+        Assert.Equal(expected.AvatarData, result.AvatarData);
+    }
+
+    [Fact]
+    public async Task UpdateMyProfileAsync_AllowsNullOptionalFieldsAndAvatarData()
+    {
+        var request = new UpdateProfileRequest("alice", null, null, null, null, null);
+        var expected = new UserProfileDto("alice");
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.UpdateMyProfileAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("displayName").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("email").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("bio").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("avatarColor").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("avatarData").ValueKind);
+        Assert.Equal("alice", result.Username);
+        Assert.Null(result.AvatarData);
+    }
+
+    [Fact]
+    public async Task GetPinnedUsersAsync_GetsPinnedUsersWithBearer()
+    {
+        var expected = new PinnedUsersResponse(["bob", "charlie"]);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.GetPinnedUsersAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Get, handler.LastMethod);
+        Assert.Equal(ApiRoutes.MyPinnedUsers, handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Equal(expected.Usernames, result.Usernames);
+    }
+
+    [Fact]
+    public async Task GetPinnedUsersAsync_HandlesEmptyArray()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("""{"usernames":[]}""")));
+
+        var result = await client.GetPinnedUsersAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.Usernames);
+    }
+
+    [Fact]
+    public async Task UpdatePinnedUsersAsync_PutsUsernamesArrayWithBearerAndReturnsResponse()
+    {
+        var request = new UpdatePinnedUsersRequest(["bob", "charlie"]);
+        var expected = new PinnedUsersResponse(["bob", "charlie"]);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.UpdatePinnedUsersAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Put, handler.LastMethod);
+        Assert.Equal(ApiRoutes.MyPinnedUsers, handler.LastRequestUri?.PathAndQuery);
+        Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        var sentUsernames = body.RootElement
+            .GetProperty("usernames")
+            .EnumerateArray()
+            .Select(e => e.GetString()!)
+            .ToArray();
+        Assert.Equal(["bob", "charlie"], sentUsernames);
+        Assert.Equal(expected.Usernames, result.Usernames);
+    }
+
+    [Fact]
+    public async Task UpdatePinnedUsersAsync_AllowsEmptyArray()
+    {
+        var request = new UpdatePinnedUsersRequest([]);
+        var expected = new PinnedUsersResponse([]);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.UpdatePinnedUsersAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(handler.LastBody);
+        using var body = JsonDocument.Parse(handler.LastBody);
+        Assert.Equal(0, body.RootElement.GetProperty("usernames").GetArrayLength());
+        Assert.Empty(result.Usernames);
     }
 
     [Fact]
@@ -395,6 +607,23 @@ public sealed class ApiClientTests
         Assert.Equal(HttpMethod.Get, handler.LastMethod);
         Assert.Equal("/api/messages?withUsername=a%26b%3Dc", handler.LastRequestUri?.PathAndQuery);
         Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
+        Assert.Equal(expected, messages);
+    }
+
+    [Fact]
+    public async Task GetMessagesAsync_ReturnsEmptyArrayAndPreservesEditedAndDeletedFlags()
+    {
+        var (emptyClient, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.RawResponse("[]")));
+        Assert.Empty(await emptyClient.GetMessagesAsync("bob", TestContext.Current.CancellationToken));
+
+        var editedAt = SampleTime.AddMinutes(4);
+        MessageDto[] expected = [new(SampleMessageId, "alice", "bob", "gone", SampleTime, editedAt, IsDeleted: true)];
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var messages = await client.GetMessagesAsync("bob", TestContext.Current.CancellationToken);
+
         Assert.Equal(expected, messages);
     }
 
@@ -436,6 +665,32 @@ public sealed class ApiClientTests
         Assert.Equal(expected, result);
     }
 
+    [Fact]
+    public async Task EditMessageAsync_PreservesIsDeletedFlagFromServerResponse()
+    {
+        var editedAt = SampleTime.AddMinutes(2);
+        var expected = new MessageDto(SampleMessageId, "alice", "bob", "", SampleTime, editedAt, IsDeleted: true);
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        var result = await client.EditMessageAsync(SampleMessageId, new EditMessageRequest("ignored"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public async Task EditMessageAsync_WithEmptyGuid_SendsAllZerosRoute()
+    {
+        var expected = new MessageDto(Guid.Empty, "alice", "bob", "edited", SampleTime);
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(expected)));
+
+        await client.EditMessageAsync(Guid.Empty, new EditMessageRequest("edited"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Patch, handler.LastMethod);
+        Assert.Equal("/api/messages/00000000-0000-0000-0000-000000000000", handler.LastRequestUri?.PathAndQuery);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.NoContent)]
     [InlineData(HttpStatusCode.OK)]
@@ -450,6 +705,18 @@ public sealed class ApiClientTests
         Assert.Equal($"/api/messages/{SampleMessageId:D}", handler.LastRequestUri?.PathAndQuery);
         Assert.Equal("Bearer seed-token", handler.LastAuthHeader);
         Assert.Null(handler.LastBody);
+    }
+
+    [Fact]
+    public async Task DeleteMessageAsync_WithEmptyGuid_SendsAllZerosRoute()
+    {
+        var (client, handler) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.NoContent)));
+
+        await client.DeleteMessageAsync(Guid.Empty, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Delete, handler.LastMethod);
+        Assert.Equal("/api/messages/00000000-0000-0000-0000-000000000000", handler.LastRequestUri?.PathAndQuery);
     }
 
     [Fact]
@@ -525,12 +792,16 @@ public sealed class ApiClientTests
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("{bad-json")]
-    public async Task SuccessEmptyOrMalformedJson_ThrowsInvalidResponseWithJsonException(string rawJson)
+    [InlineData("", "application/json")]
+    [InlineData("{bad-json", "application/json")]
+    [InlineData("{}", "application/json")]
+    [InlineData("<html>ok</html>", "text/html")]
+    public async Task SuccessInvalidOrMismatchedBody_OnArrayEndpoint_ThrowsInvalidResponseWithJsonException(
+        string rawBody,
+        string mediaType)
     {
         var (client, _) = await CreateAuthenticatedClient((_, _) =>
-            Task.FromResult(StubHttpMessageHandler.RawResponse(rawJson, "application/json")));
+            Task.FromResult(StubHttpMessageHandler.RawResponse(rawBody, mediaType)));
 
         var ex = await Assert.ThrowsAsync<ApiException>(() => client.GetUsersAsync(TestContext.Current.CancellationToken));
 
@@ -586,6 +857,45 @@ public sealed class ApiClientTests
         Assert.Equal("timeout", ex.Code);
         Assert.Null(ex.StatusCode);
         Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task TimeoutDuringErrorBodyRead_ThrowsTimeoutApiException()
+    {
+        var (client, _) = await CreateAuthenticatedClient((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = new ThrowingReadContent()
+            }));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
+            client.GetUsersAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.Null(ex.StatusCode);
+        Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task CallerCancellationToken_IsForwardedToHttpMessageHandler()
+    {
+        using var cts = new CancellationTokenSource();
+        var canceledBefore = true;
+        var canceledAfter = false;
+        var (client, handler) = await CreateAuthenticatedClient((_, ct) =>
+        {
+            canceledBefore = ct.IsCancellationRequested;
+            cts.Cancel();
+            canceledAfter = ct.IsCancellationRequested;
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(StubHttpMessageHandler.RawResponse("[]"));
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetUsersAsync(cts.Token));
+
+        Assert.False(canceledBefore);
+        Assert.True(canceledAfter);
+        Assert.True(handler.LastCancellationToken.IsCancellationRequested);
     }
 
     [Fact]

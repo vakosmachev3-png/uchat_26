@@ -14,6 +14,7 @@ internal sealed class StubHttpMessageHandler(
     public Uri? LastRequestUri { get; private set; }
     public string? LastAuthHeader { get; private set; }
     public string? LastBody { get; private set; }
+    public CancellationToken LastCancellationToken { get; private set; }
 
     public void Reset()
     {
@@ -22,6 +23,7 @@ internal sealed class StubHttpMessageHandler(
         LastRequestUri = null;
         LastAuthHeader = null;
         LastBody = null;
+        LastCancellationToken = default;
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(
@@ -32,6 +34,7 @@ internal sealed class StubHttpMessageHandler(
         LastMethod = request.Method;
         LastRequestUri = request.RequestUri;
         LastAuthHeader = request.Headers.Authorization?.ToString();
+        LastCancellationToken = cancellationToken;
         LastBody = request.Content is not null
             ? await request.Content.ReadAsStringAsync(cancellationToken)
             : null;

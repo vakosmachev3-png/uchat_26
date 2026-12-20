@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -23,8 +24,76 @@ public sealed class SignalRClientTests
     private static readonly Guid SampleMessageId = Guid.Parse("11111111-2222-3333-4444-555555555555");
     private static readonly DateTimeOffset SampleTime = new(2026, 12, 17, 12, 0, 0, TimeSpan.FromHours(2));
 
-    private sealed class TestHub : Hub
+    private sealed class ConnectionLog
     {
+        private readonly object _gate = new();
+        private readonly List<string> _connectionIds = [];
+        private readonly List<(int TargetCount, TaskCompletionSource Tcs)> _waiters = [];
+
+        public void Record(string connectionId)
+        {
+            List<TaskCompletionSource>? completed = null;
+            lock (_gate)
+            {
+                _connectionIds.Add(connectionId);
+                for (var i = _waiters.Count - 1; i >= 0; i--)
+                {
+                    if (_connectionIds.Count >= _waiters[i].TargetCount)
+                    {
+                        completed ??= [];
+                        completed.Add(_waiters[i].Tcs);
+                        _waiters.RemoveAt(i);
+                    }
+                }
+            }
+
+            if (completed is null)
+                return;
+
+            foreach (var tcs in completed)
+                tcs.TrySetResult();
+        }
+
+        public string[] Snapshot()
+        {
+            lock (_gate)
+                return [.. _connectionIds];
+        }
+
+        public Task WaitForCountAsync(int count, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            TaskCompletionSource tcs;
+            lock (_gate)
+            {
+                if (_connectionIds.Count >= count)
+                    return Task.CompletedTask;
+
+                tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((count, tcs));
+            }
+
+            return tcs.Task.WaitAsync(timeout, cancellationToken);
+        }
+    }
+
+    private sealed class RejectState
+    {
+        private volatile bool _rejectConnections;
+
+        public bool RejectConnections
+        {
+            get => _rejectConnections;
+            set => _rejectConnections = value;
+        }
+    }
+
+    private sealed class TestHub(ConnectionLog log) : Hub
+    {
+        public override Task OnConnectedAsync()
+        {
+            log.Record(Context.ConnectionId);
+            return base.OnConnectedAsync();
+        }
     }
 
     private sealed class ConnectionTracker
@@ -52,6 +121,8 @@ public sealed class SignalRClientTests
         private readonly WebApplication _app;
         private readonly ConcurrentQueue<string?> _observedAuthHeaders;
         private readonly ConnectionTracker _connectionTracker;
+        private readonly ConnectionLog _connectionLog;
+        private readonly RejectState _rejectState;
 
         public Uri BaseAddress { get; }
         public IHubContext<TestHub> HubContext => _app.Services.GetRequiredService<IHubContext<TestHub>>();
@@ -60,16 +131,21 @@ public sealed class SignalRClientTests
             WebApplication app,
             Uri baseAddress,
             ConcurrentQueue<string?> observedAuthHeaders,
-            ConnectionTracker connectionTracker)
+            ConnectionTracker connectionTracker,
+            ConnectionLog connectionLog,
+            RejectState rejectState)
         {
             _app = app;
             BaseAddress = baseAddress;
             _observedAuthHeaders = observedAuthHeaders;
             _connectionTracker = connectionTracker;
+            _connectionLog = connectionLog;
+            _rejectState = rejectState;
         }
 
         public static async Task<TestSignalRHost> StartAsync(
             bool requireBearerToken = false,
+            bool mapHub = true,
             CancellationToken cancellationToken = default)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -78,6 +154,10 @@ public sealed class SignalRClientTests
             });
             builder.Logging.ClearProviders();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
+
+            var connectionLog = new ConnectionLog();
+            var rejectState = new RejectState();
+            builder.Services.AddSingleton(connectionLog);
             builder.Services.AddSignalR();
 
             var app = builder.Build();
@@ -90,6 +170,12 @@ public sealed class SignalRClientTests
             {
                 if (context.Request.Path.StartsWithSegments(ApiRoutes.ChatHub))
                 {
+                    if (rejectState.RejectConnections)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        return;
+                    }
+
                     var auth = context.Request.Headers.Authorization.ToString();
                     observed.Enqueue(string.IsNullOrEmpty(auth) ? null : auth);
 
@@ -123,7 +209,9 @@ public sealed class SignalRClientTests
                 await next();
             });
 
-            app.MapHub<TestHub>(ApiRoutes.ChatHub);
+            if (mapHub)
+                app.MapHub<TestHub>(ApiRoutes.ChatHub);
+
             await app.StartAsync(cancellationToken);
 
             var addresses = app.Services
@@ -132,12 +220,19 @@ public sealed class SignalRClientTests
                 .Get<IServerAddressesFeature>()!
                 .Addresses;
 
-            return new TestSignalRHost(app, new Uri(addresses.First()), observed, tracker);
+            return new TestSignalRHost(app, new Uri(addresses.First()), observed, tracker, connectionLog, rejectState);
         }
 
         public string?[] GetObservedAuthHeaders() => _observedAuthHeaders.ToArray();
 
         public void ClearObservedAuthHeaders() => _observedAuthHeaders.Clear();
+
+        public string[] GetConnectionIds() => _connectionLog.Snapshot();
+
+        public Task WaitForConnectedCountAsync(int count, TimeSpan timeout, CancellationToken cancellationToken) =>
+            _connectionLog.WaitForCountAsync(count, timeout, cancellationToken);
+
+        public void SetRejectConnections(bool reject) => _rejectState.RejectConnections = reject;
 
         public bool AbortActiveConnection() => _connectionTracker.AbortActive();
 
@@ -148,12 +243,12 @@ public sealed class SignalRClientTests
         }
     }
 
-    private static ApiClient CreateApiClient(string loginToken = "signalr-token")
+    private static ApiClient CreateApiClient(Func<string> loginTokenFactory)
     {
         var handler = new StubHttpMessageHandler((req, _) =>
         {
             if (req.RequestUri?.PathAndQuery == ApiRoutes.Login)
-                return Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse(loginToken, "alice")));
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(new AuthResponse(loginTokenFactory(), "alice")));
             if (req.RequestUri?.PathAndQuery == ApiRoutes.Logout)
                 return Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.NoContent));
             return Task.FromResult(StubHttpMessageHandler.EmptyResponse(HttpStatusCode.NotFound));
@@ -161,6 +256,16 @@ public sealed class SignalRClientTests
 
         var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
         return new ApiClient(httpClient);
+    }
+
+    private static ApiClient CreateApiClient(string loginToken = "signalr-token") =>
+        CreateApiClient(() => loginToken);
+
+    private static int GetFreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     [Fact]
@@ -175,6 +280,27 @@ public sealed class SignalRClientTests
     {
         var ex = Assert.Throws<ArgumentNullException>(() => new SignalRClient(new Uri("http://localhost"), null!));
         Assert.Equal("apiClient", ex.ParamName);
+    }
+
+    [Fact]
+    public void Constructor_ThrowsWhenServerAddressIsRelative()
+    {
+        var relative = new Uri("/chat", UriKind.Relative);
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new SignalRClient(relative, CreateApiClient()));
+        Assert.Equal("baseUri", ex.ParamName);
+    }
+
+    [Fact]
+    public async Task Constructor_WithSubpathInServerAddress_StripsSubpathBecauseChatHubStartsWithSlash()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        var withSubpath = new Uri(host.BaseAddress, "/v1/");
+        await using var client = new SignalRClient(withSubpath, CreateApiClient());
+
+        await client.StartAsync(ct);
+
+        Assert.Equal(HubConnectionState.Connected, client.State);
     }
 
     [Fact]
@@ -217,6 +343,31 @@ public sealed class SignalRClientTests
         var afterLogoutHeaders = host.GetObservedAuthHeaders();
         Assert.Contains(afterLogoutHeaders, h => h is null);
         Assert.DoesNotContain(afterLogoutHeaders, h => h == "Bearer signalr-token");
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenServerUnreachable_ThrowsAndStaysDisconnected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var unreachable = new Uri($"http://127.0.0.1:{GetFreePort()}");
+        await using var client = new SignalRClient(unreachable, CreateApiClient());
+
+        await Assert.ThrowsAnyAsync<Exception>(() => client.StartAsync(ct));
+
+        Assert.Equal(HubConnectionState.Disconnected, client.State);
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenHubRouteMissing_ThrowsAndStaysDisconnected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(mapHub: false, cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartAsync(ct));
+
+        Assert.Equal(HttpStatusCode.NotFound, ex.StatusCode);
+        Assert.Equal(HubConnectionState.Disconnected, client.State);
     }
 
     [Fact]
@@ -340,13 +491,69 @@ public sealed class SignalRClientTests
     }
 
     [Fact]
-    public async Task StopAsync_DisconnectsAndRaisesClosedWithNullException()
+    public async Task MessageReceived_DeliversRapidMessagesInOrder()
+    {
+        const int total = 20;
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var received = new ConcurrentQueue<string>();
+        var allReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+
+        client.MessageReceived += msg =>
+        {
+            received.Enqueue(msg.Text);
+            if (Interlocked.Increment(ref count) == total)
+                allReceived.TrySetResult();
+        };
+
+        await client.StartAsync(ct);
+
+        for (var i = 0; i < total; i++)
+        {
+            var dto = new MessageDto(Guid.NewGuid(), "alice", "bob", $"msg-{i}", SampleTime.AddSeconds(i));
+            await host.HubContext.Clients.All.SendAsync("ReceiveMessage", dto, ct);
+        }
+
+        await allReceived.Task.WaitAsync(EventTimeout, ct);
+
+        Assert.Equal(Enumerable.Range(0, total).Select(i => $"msg-{i}"), received);
+    }
+
+    [Fact]
+    public async Task UnknownHubEvent_IsIgnoredAndConnectionStaysHealthy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var sentinel = new MessageDto(SampleMessageId, "alice", "bob", "after-unknown", SampleTime);
+        var sentinelTcs = new TaskCompletionSource<MessageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.MessageReceived += msg => sentinelTcs.TrySetResult(msg);
+
+        await client.StartAsync(ct);
+
+        await host.HubContext.Clients.All.SendAsync("UnknownEvent", new { foo = "bar" }, ct);
+        await host.HubContext.Clients.All.SendAsync("ReceiveMessage", sentinel, ct);
+
+        Assert.Equal(sentinel, await sentinelTcs.Task.WaitAsync(EventTimeout, ct));
+        Assert.Equal(HubConnectionState.Connected, client.State);
+    }
+
+    [Fact]
+    public async Task StopAsync_DisconnectsAndRaisesClosedWithoutReconnectEvents()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
         await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
 
         var closedTcs = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reconnectingCount = 0;
+        var reconnectedCount = 0;
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnectingCount);
+        client.Reconnected += _ => Interlocked.Increment(ref reconnectedCount);
         client.Closed += ex => closedTcs.TrySetResult(ex);
 
         await client.StartAsync(ct);
@@ -354,10 +561,76 @@ public sealed class SignalRClientTests
 
         Assert.Equal(HubConnectionState.Disconnected, client.State);
         Assert.Null(await closedTcs.Task.WaitAsync(EventTimeout, ct));
+        Assert.Equal(0, reconnectingCount);
+        Assert.Equal(0, reconnectedCount);
     }
 
     [Fact]
-    public async Task HardConnectionAbort_TriggersReconnectingAndReconnected()
+    public async Task StopAsync_WhenAlreadyDisconnected_Succeeds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = new SignalRClient(new Uri("http://localhost"), CreateApiClient());
+
+        await client.StopAsync(ct);
+
+        Assert.Equal(HubConnectionState.Disconnected, client.State);
+    }
+
+    [Fact]
+    public async Task StartAsync_AfterStopAsync_ReconnectsAndDeliversMessages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var receivedTcs = new TaskCompletionSource<MessageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.MessageReceived += msg => receivedTcs.TrySetResult(msg);
+
+        await client.StartAsync(ct);
+        await client.StopAsync(ct);
+        await client.StartAsync(ct);
+
+        Assert.Equal(HubConnectionState.Connected, client.State);
+
+        var msg = new MessageDto(SampleMessageId, "alice", "bob", "after-restart", SampleTime);
+        await host.HubContext.Clients.All.SendAsync("ReceiveMessage", msg, ct);
+
+        Assert.Equal(msg, await receivedTcs.Task.WaitAsync(EventTimeout, ct));
+    }
+
+    [Fact]
+    public async Task StopAsync_WhileReconnecting_CancelsReconnectAndDisconnects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var reconnectingTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closedTcs = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stateDuringReconnect = HubConnectionState.Disconnected;
+
+        client.Reconnecting += _ =>
+        {
+            stateDuringReconnect = client.State;
+            reconnectingTcs.TrySetResult();
+        };
+        client.Closed += ex => closedTcs.TrySetResult(ex);
+
+        await client.StartAsync(ct);
+        host.SetRejectConnections(true);
+        Assert.True(host.AbortActiveConnection());
+
+        await reconnectingTcs.Task.WaitAsync(EventTimeout, ct);
+        Assert.Equal(HubConnectionState.Reconnecting, stateDuringReconnect);
+
+        await client.StopAsync(ct);
+
+        Assert.Equal(HubConnectionState.Disconnected, client.State);
+        await closedTcs.Task.WaitAsync(EventTimeout, ct);
+    }
+
+    [Fact]
+    public async Task HardConnectionAbort_TriggersReconnectingAndReconnectedAndDeliversMessages()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
@@ -365,17 +638,79 @@ public sealed class SignalRClientTests
 
         var reconnectingTcs = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reconnectedTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var afterReconnectTcs = new TaskCompletionSource<MessageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.Reconnecting += ex => reconnectingTcs.TrySetResult(ex);
         client.Reconnected += id => reconnectedTcs.TrySetResult(id);
+        client.MessageReceived += msg => afterReconnectTcs.TrySetResult(msg);
 
         await client.StartAsync(ct);
+        await host.WaitForConnectedCountAsync(1, EventTimeout, ct);
+        var initialConnectionId = host.GetConnectionIds()[0];
+
         Assert.True(host.AbortActiveConnection());
 
         await reconnectingTcs.Task.WaitAsync(EventTimeout, ct);
         var newConnectionId = await reconnectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
         Assert.False(string.IsNullOrWhiteSpace(newConnectionId));
+        Assert.NotEqual(initialConnectionId, newConnectionId);
         Assert.Equal(HubConnectionState.Connected, client.State);
+
+        var afterReconnect = new MessageDto(Guid.NewGuid(), "alice", "bob", "after-reconnect", SampleTime);
+        await host.HubContext.Clients.All.SendAsync("ReceiveMessage", afterReconnect, ct);
+        Assert.Equal(afterReconnect, await afterReconnectTcs.Task.WaitAsync(EventTimeout, ct));
+    }
+
+    [Fact]
+    public async Task HardConnectionAbort_AfterTokenRotation_SendsNewBearerTokenOnReconnect()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var currentToken = "token-1";
+        await using var host = await TestSignalRHost.StartAsync(requireBearerToken: true, cancellationToken: ct);
+        var apiClient = CreateApiClient(() => currentToken);
+        await using var client = new SignalRClient(host.BaseAddress, apiClient);
+
+        await apiClient.LoginAsync(new LoginRequest("alice", "pw"), ct);
+        await client.StartAsync(ct);
+        Assert.Contains(host.GetObservedAuthHeaders(), h => h == "Bearer token-1");
+
+        currentToken = "token-2";
+        await apiClient.LoginAsync(new LoginRequest("alice", "pw"), ct);
+        host.ClearObservedAuthHeaders();
+
+        var reconnectedTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Reconnected += id => reconnectedTcs.TrySetResult(id);
+
+        Assert.True(host.AbortActiveConnection());
+        await reconnectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        var reconnectHeaders = host.GetObservedAuthHeaders();
+        Assert.Contains(reconnectHeaders, h => h == "Bearer token-2");
+        Assert.DoesNotContain(reconnectHeaders, h => h == "Bearer token-1");
+    }
+
+    [Fact]
+    public async Task LifecycleEvents_WithNoSubscribers_DoNotThrow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await TestSignalRHost.StartAsync(cancellationToken: ct);
+        await using var client = new SignalRClient(host.BaseAddress, CreateApiClient());
+
+        var afterReconnectTcs = new TaskCompletionSource<MessageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.MessageReceived += msg => afterReconnectTcs.TrySetResult(msg);
+
+        await client.StartAsync(ct);
+        await host.WaitForConnectedCountAsync(1, EventTimeout, ct);
+
+        Assert.True(host.AbortActiveConnection());
+        await host.WaitForConnectedCountAsync(2, TimeSpan.FromSeconds(10), ct);
+
+        var afterReconnect = new MessageDto(Guid.NewGuid(), "alice", "bob", "alive", SampleTime);
+        await host.HubContext.Clients.All.SendAsync("ReceiveMessage", afterReconnect, ct);
+        Assert.Equal(afterReconnect, await afterReconnectTcs.Task.WaitAsync(EventTimeout, ct));
+
+        await client.StopAsync(ct);
+        Assert.Equal(HubConnectionState.Disconnected, client.State);
     }
 
     [Fact]
