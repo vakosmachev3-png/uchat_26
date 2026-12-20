@@ -96,4 +96,62 @@ public sealed class PersistenceTests
         Assert.Equal(TimeSpan.Zero, persistedEdit.EditedAt?.Offset);
         Assert.DoesNotContain(editConv, m => m.Text == DeletedMarker);
     }
+
+    [Fact]
+    public async Task ContactsPinnedUsersRoomsAndSearch_PersistAfterClearingPoolsAndReinitializing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_persist_w3_", ct);
+
+        var seedRepo = scope.Repository;
+        var alice = TestData.MakeAccount("pw3_alice", "pw3_alice@example.test");
+        var bob = TestData.MakeAccount("pw3_bob", "pw3_bob@example.test");
+        var carol = TestData.MakeAccount("pw3_carol", "");
+        foreach (var account in new[] { alice, bob, carol })
+            Assert.True(await seedRepo.TryCreateAccountAsync(account, ct));
+
+        Assert.True(await seedRepo.AddContactAsync(alice.Id, carol.Id, ct));
+        Assert.True(await seedRepo.AddContactAsync(alice.Id, bob.Id, ct));
+        Assert.True(await seedRepo.SetPinnedUsersAsync(alice.Id, [carol.Id, bob.Id], ct));
+
+        var publicRoom = await seedRepo.CreateRoomAsync(alice.Id, "general", "Public chat", true, ct);
+        var privateRoom = await seedRepo.CreateRoomAsync(alice.Id, "secret", "Team only", false, ct);
+        Assert.NotNull(publicRoom);
+        Assert.NotNull(privateRoom);
+        Assert.True(await seedRepo.JoinRoomAsync(publicRoom.Id, bob.Id, ct));
+        Assert.True(await seedRepo.AddRoomMemberAsync(privateRoom.Id, carol.Id, ct));
+
+        var file = await TestData.UploadAsync(alice.Id, "room payload", ct, "doc.txt", "text/plain");
+        var roomMsg = await seedRepo.AddRoomMessageAsync(alice.Id, privateRoom.Id, "findable room note", [file.Id], ct);
+        Assert.NotNull(roomMsg);
+        Assert.NotNull(await seedRepo.ToggleReactionAsync(roomMsg.Id, carol.Id, "👍", ct));
+
+        SqliteConnection.ClearAllPools();
+
+        var verifyRepo = new SqliteChatRepository();
+        await verifyRepo.InitializeAsync(ct);
+
+        Assert.Equal([bob.Id, carol.Id], (await verifyRepo.GetContactsAsync(alice.Id, ct)).Select(u => u.Id));
+        Assert.Equal([carol.Id, bob.Id], (await verifyRepo.GetPinnedUsersAsync(alice.Id, ct)).Select(u => u.Id));
+
+        var reloadedPrivate = await verifyRepo.GetRoomAsync(privateRoom.Id, ct);
+        Assert.NotNull(reloadedPrivate);
+        Assert.Equal("secret", reloadedPrivate.Name);
+        Assert.Equal("Team only", reloadedPrivate.Description);
+        Assert.False(reloadedPrivate.IsPublic);
+        Assert.Equal(TimeSpan.Zero, reloadedPrivate.CreatedAt.Offset);
+        Assert.Equal([alice.Id, carol.Id], reloadedPrivate.Members.Select(m => m.Id));
+
+        Assert.Equal([publicRoom.Id], (await verifyRepo.GetRoomsAsync(bob.Id, ct)).Select(r => r.Id));
+        Assert.Equal([publicRoom.Id, privateRoom.Id], (await verifyRepo.GetRoomsAsync(carol.Id, ct)).Select(r => r.Id));
+
+        var reloadedMsg = Assert.Single(await verifyRepo.GetRoomMessagesAsync(privateRoom.Id, carol.Id, ct));
+        Assert.Equal(roomMsg.Id, reloadedMsg.Id);
+        Assert.Equal(privateRoom.Id, reloadedMsg.RoomId);
+        Assert.Equal([file], reloadedMsg.Attachments);
+        Assert.Equal([carol.Username], Assert.Single(reloadedMsg.Reactions!).Usernames);
+
+        Assert.Equal([roomMsg.Id], (await verifyRepo.SearchMessagesAsync(carol.Id, "findable", cancellationToken: ct)).Select(m => m.Id));
+        Assert.Empty(await verifyRepo.SearchMessagesAsync(bob.Id, "findable", cancellationToken: ct));
+    }
 }

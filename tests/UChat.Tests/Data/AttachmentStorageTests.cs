@@ -149,4 +149,35 @@ public sealed class AttachmentStorageTests : IAsyncLifetime
         Assert.False(await _storage.DeleteAsync(Guid.NewGuid(), _alice.Id, ct));
         Assert.False(_storage.DeleteFile(Guid.NewGuid()));
     }
+
+    [Fact]
+    public async Task Save_InvalidArguments_ThrowAndLeaveNoFiles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _storage.SaveAsync(_alice.Id, null!, "a.txt", "text/plain", ct));
+        foreach (string badName in new[] { "", "   ", "/", "\\", "folder/" })
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                _storage.SaveAsync(_alice.Id, Content("x"), badName, "text/plain", ct));
+        }
+        foreach (string badType in new[] { "", "   " })
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                _storage.SaveAsync(_alice.Id, Content("x"), "a.txt", badType, ct));
+        }
+
+        Assert.False(Directory.Exists(AttachmentStorage.StorageDirectory));
+    }
+
+    [Fact]
+    public async Task OpenRead_MissingFileOnDisk_ReturnsNull()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var saved = await TestData.UploadAsync(_alice.Id, "vanished", ct);
+        Assert.True(_storage.DeleteFile(saved.Id));
+
+        Assert.Null(await _storage.OpenReadAsync(saved.Id, _alice.Id, ct));
+    }
 }
