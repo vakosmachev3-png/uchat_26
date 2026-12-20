@@ -148,7 +148,7 @@ public sealed class AccountTests : IAsyncLifetime
         string otherName = "dup_case_e_" + _s;
 
         Assert.False(await Users.TryCreateAccountAsync(
-            TestData.MakeAccount(otherName, _alice.Email.ToUpperInvariant()), ct));
+            TestData.MakeAccount(otherName, _alice.Email!.ToUpperInvariant()), ct));
         Assert.Null(await Users.FindAccountByNameAsync(otherName, ct));
     }
 
@@ -243,6 +243,10 @@ public sealed class AccountTests : IAsyncLifetime
         Assert.Equal("hash-" + _alice.Username, acc.Password.Hash);
         Assert.Equal(_alice.CreatedAt, acc.CreatedAt);
         Assert.Equal(TimeSpan.Zero, acc.CreatedAt.Offset);
+        Assert.Null(acc.DisplayName);
+        Assert.Null(acc.Bio);
+        Assert.Null(acc.AvatarColor);
+        Assert.Null(acc.AvatarUrl);
     }
 
     [Fact]
@@ -288,7 +292,7 @@ public sealed class AccountTests : IAsyncLifetime
     public async Task FindAccountByEmail_ExistingUser_ReturnsMatchingAccount()
     {
         var ct = TestContext.Current.CancellationToken;
-        var acc = await Users.FindAccountByEmailAsync(_alice.Email, ct);
+        var acc = await Users.FindAccountByEmailAsync(_alice.Email!, ct);
 
         Assert.NotNull(acc);
         Assert.Equal(_alice.Id, acc.Id);
@@ -300,7 +304,7 @@ public sealed class AccountTests : IAsyncLifetime
     public async Task FindAccountByEmail_TrimsWhitespaceAndIgnoresCase()
     {
         var ct = TestContext.Current.CancellationToken;
-        var acc = await Users.FindAccountByEmailAsync($"  {_alice.Email.ToUpperInvariant()}  ", ct);
+        var acc = await Users.FindAccountByEmailAsync($"  {_alice.Email!.ToUpperInvariant()}  ", ct);
 
         Assert.NotNull(acc);
         Assert.Equal(_alice.Id, acc.Id);
@@ -377,8 +381,19 @@ public sealed class AccountTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetAllUsers_EmptyDatabase_ReturnsEmptyList()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = await TempDbScope.CreateInitializedAsync("uchat_all_empty_", ct);
+        IUserRepository isolated = scope.Repository;
+
+        Assert.Empty(await isolated.GetAllUsersAsync(ct));
+    }
+
+    [Fact]
     public async Task UserRepository_PreCanceledToken_ThrowsOperationCanceledException()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -389,8 +404,15 @@ public sealed class AccountTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Users.FindAccountByNameAsync(_alice.Username, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Users.FindAccountByEmailAsync(_alice.Email, cts.Token));
+            () => Users.FindAccountByEmailAsync(_alice.Email!, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => Users.ListUsernamesAsync(_alice.Id, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Users.GetAllUsersAsync(cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Users.UpdateProfileAsync(
+                _alice.Id, "cancel_u_" + _s, "Canceled", _alice.Email, "bio", "#000000", cts.Token));
+
+        Assert.Equal(_alice, await Users.FindAccountByIdAsync(_alice.Id, ct));
     }
 }

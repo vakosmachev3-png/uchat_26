@@ -99,13 +99,14 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         var alice = await GetAccountAsync(Alice, ct);
         string? url = await _avatars.SaveAsync(alice.Id, new MemoryStream(avatar), "image/png", ct);
         Assert.NotNull(url);
-        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, "#336699", ct));
+        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, "Saved bio", "#336699", ct));
 
         await RestartServerAsync();
 
         var withAvatar = await GetAccountAsync(Alice, ct);
         Assert.Equal("#336699", withAvatar.AvatarColor);
         Assert.Equal(url, withAvatar.AvatarUrl);
+        Assert.Equal("Saved bio", withAvatar.Bio);
         var download = _avatars.OpenRead(url);
         Assert.NotNull(download);
         Assert.Equal("image/png", download.ContentType);
@@ -118,14 +119,17 @@ public sealed class PersistenceE2ETests : IAsyncLifetime
         var bob = await GetAccountAsync(Bob, ct);
         Assert.Null(bob.AvatarColor);
         Assert.Null(bob.AvatarUrl);
+        Assert.Null(bob.Bio);
 
         Assert.True(await _avatars.DeleteAsync(alice.Id, ct));
+        Assert.NotNull(await Users.UpdateProfileAsync(alice.Id, null, "Alice", null, null, null, ct));
         await RestartServerAsync();
 
         var withoutAvatar = await GetAccountAsync(Alice, ct);
         Assert.Null(withoutAvatar.AvatarUrl);
         Assert.Null(_avatars.OpenRead(url));
-        Assert.Equal("#336699", withoutAvatar.AvatarColor);
+        Assert.Null(withoutAvatar.AvatarColor);
+        Assert.Null(withoutAvatar.Bio);
         Assert.Equal("Alice", withoutAvatar.DisplayName);
         await LoginAsync(Alice, ct);
     }

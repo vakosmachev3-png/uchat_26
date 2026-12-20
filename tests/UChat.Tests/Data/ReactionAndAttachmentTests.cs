@@ -53,6 +53,7 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
 
     [Theory]
     [InlineData(null)]
+    [InlineData("")]
     [InlineData("   ")]
     public async Task AddMessage_AttachmentWithoutText_ReturnsEmptyText(string? text)
     {
@@ -69,6 +70,28 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
         Assert.NotNull(fetched);
         Assert.Equal("", fetched.Text);
         Assert.Equal([photo], fetched.Attachments);
+    }
+
+    [Fact]
+    public async Task AddMessage_DuplicateAttachment_ThrowsInvalidOperationException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dup = await UploadPhotoAsync(_alice, ct);
+
+        Assert.NotNull(await Messages.AddMessageAsync(_alice.Id, _bob.Id, "first", [dup.Id], ct));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Messages.AddMessageAsync(_alice.Id, _bob.Id, "second", [dup.Id], ct));
+    }
+
+    [Fact]
+    public async Task AddMessage_AttachmentWithUnknownUsers_ReturnsNull()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var att = await UploadPhotoAsync(_alice, ct);
+
+        Assert.Null(await Messages.AddMessageAsync(Guid.NewGuid(), _bob.Id, "att", [att.Id], ct));
+        Assert.Null(await Messages.AddMessageAsync(_alice.Id, Guid.NewGuid(), "att", [att.Id], ct));
     }
 
     [Fact]
@@ -167,6 +190,49 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ToggleReaction_OutOfOrderInserts_SortsByEmojiOrdinalThenUsernames()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var carol = TestData.MakeAccount("carol_" + TestData.Suffix());
+        Assert.True(await Users.TryCreateAccountAsync(carol, ct));
+        var message = await SendAsync("order", ct);
+
+        await Messages.ToggleReactionAsync(message.Id, carol.Id, "🔥", ct);
+        await Messages.ToggleReactionAsync(message.Id, _bob.Id, "🔥", ct);
+        await Messages.ToggleReactionAsync(message.Id, _alice.Id, "🔥", ct);
+        await Messages.ToggleReactionAsync(message.Id, _alice.Id, "👍", ct);
+        await Messages.ToggleReactionAsync(message.Id, _alice.Id, "❤️", ct);
+        var result = await Messages.ToggleReactionAsync(message.Id, _bob.Id, ":)", ct);
+
+        Assert.NotNull(result);
+        string[] expectedEmojis = [":)", "❤️", "👍", "🔥"];
+        Assert.Equal(expectedEmojis, result.Select(r => r.Emoji));
+        string[] expectedUsers = [_alice.Username, _bob.Username, carol.Username];
+        Assert.Equal(expectedUsers, Assert.Single(result, r => r.Emoji == "🔥").Usernames);
+    }
+
+    [Fact]
+    public async Task ToggleReaction_NullEmoji_ThrowsArgumentNullException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            Messages.ToggleReactionAsync(Guid.NewGuid(), _alice.Id, null!, ct));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t\n")]
+    public async Task ToggleReaction_EmptyOrWhitespaceEmoji_ThrowsArgumentException(string invalid)
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Messages.ToggleReactionAsync(Guid.NewGuid(), _alice.Id, invalid, ct));
+    }
+
+    [Fact]
     public async Task ToggleReaction_UnknownMessageOrUser_ReturnsNull()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -174,6 +240,17 @@ public sealed class ReactionAndAttachmentTests : IAsyncLifetime
 
         Assert.Null(await Messages.ToggleReactionAsync(Guid.NewGuid(), _bob.Id, "👍", ct));
         Assert.Null(await Messages.ToggleReactionAsync(message.Id, Guid.NewGuid(), "👍", ct));
+    }
+
+    [Fact]
+    public async Task ToggleReaction_ConcurrentIdenticalAdds_DoesNotThrow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var message = await SendAsync("race", ct);
+
+        await Task.WhenAll(
+            Messages.ToggleReactionAsync(message.Id, _alice.Id, "👍", ct),
+            Messages.ToggleReactionAsync(message.Id, _alice.Id, "👍", ct));
     }
 
     [Fact]
