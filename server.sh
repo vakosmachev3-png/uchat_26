@@ -13,14 +13,14 @@ for arg in "$@"; do
             FOREGROUND=true
             ;;
         -h|--help)
-            echo "Usage: uchat_server [--foreground] <port>"
+            echo "Usage: uchat_server <port>"
             exit 0
             ;;
         *)
             if [[ -z "$CLI_PORT" ]]; then
                 CLI_PORT="$arg"
             else
-                echo "Usage: uchat_server [--foreground] <port>" >&2
+                echo "Usage: uchat_server <port>" >&2
                 exit 1
             fi
             ;;
